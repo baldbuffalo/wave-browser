@@ -1,4 +1,17 @@
 #---------------------------------------------------------------------------------
+# Wave Browser - Wii U build
+#---------------------------------------------------------------------------------
+# This is the repository's only Makefile.
+# Run from the repository root with: make -C WiiU [target]
+# Or run from this directory with: make [target]
+#
+# Available targets: all (default), clean, release
+#---------------------------------------------------------------------------------
+
+.DEFAULT_GOAL := all
+.PHONY: all clean release
+
+#---------------------------------------------------------------------------------
 # Project
 #---------------------------------------------------------------------------------
 TARGET      := WaveBrowser
@@ -138,5 +151,3 @@ release: $(TARGET).wuhb
 
 clean:
 	rm -rf $(BUILD) *.elf *.rpx *.wuhb release WaveBrowser WaveBrowser.zip
-
-.PHONY: all clean release
