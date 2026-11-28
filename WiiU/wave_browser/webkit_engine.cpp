@@ -246,30 +246,6 @@ public:
             return;
         }
 
-        // Preserve the important dynamic changes exposed by WebCore's AX tree.
-        if (!strcmp(eventName.data(), "BrailleLabelChanged")) {
-            WKC::String label = object.brailleLabel();
-            WKC::CString& text = label.utf8();
-            if (text.data() && text.length() > 0) {
-                char message[256] = {};
-                snprintf(message, sizeof(message), "Braille label: %.*s",
-                         static_cast<int>(text.length()), text.data());
-                set_accessibility_announcement(page, message, strlen(message));
-            }
-            return;
-        }
-        if (!strcmp(eventName.data(), "BrailleRoleDescriptionChanged")) {
-            WKC::String role = object.brailleRoleDescription();
-            WKC::CString& text = role.utf8();
-            if (text.data() && text.length() > 0) {
-                char message[256] = {};
-                snprintf(message, sizeof(message), "Braille role: %.*s",
-                         static_cast<int>(text.length()), text.data());
-                set_accessibility_announcement(page, message, strlen(message));
-            }
-            return;
-        }
-
         if (strcmp(eventName.data(), "FocusedUIElementChanged")
             && strcmp(eventName.data(), "ValueChanged")
             && strcmp(eventName.data(), "CheckedStateChanged")
@@ -2258,24 +2234,6 @@ bool webkit_engine_accessibility_get_focus_state(char* output, size_t capacity)
     if (!output[0])
         snprintf(output, capacity, "No additional state");
     return true;
-}
-
-bool webkit_engine_accessibility_get_focus_braille_label(char* output, size_t capacity)
-{
-    if (!output || !capacity)
-        return false;
-    output[0] = '\0';
-    return s_accessibility_enabled && active_accessibility_focus().isValid()
-        && copyAccessibilityString(active_accessibility_focus().brailleLabel(), output, capacity);
-}
-
-bool webkit_engine_accessibility_get_focus_braille_role_description(char* output, size_t capacity)
-{
-    if (!output || !capacity)
-        return false;
-    output[0] = '\0';
-    return s_accessibility_enabled && active_accessibility_focus().isValid()
-        && copyAccessibilityString(active_accessibility_focus().brailleRoleDescription(), output, capacity);
 }
 
 bool webkit_engine_accessibility_get_focus_language(char* output, size_t capacity)
