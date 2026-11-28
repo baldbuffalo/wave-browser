@@ -7,13 +7,11 @@ on:
     paths:
       - 'WiiU/**'
       - 'Makefile'
-      - 'wave_browser/**'
       - '.github/workflows/build.yml'
   pull_request:
     paths:
       - 'WiiU/**'
       - 'Makefile'
-      - 'wave_browser/**'
       - '.github/workflows/build.yml'
   workflow_dispatch:
 
@@ -54,20 +52,19 @@ jobs:
 
       - name: Vendor minizip source
         run: |
-          mkdir -p vendor/minizip
+          mkdir -p WiiU/vendor/minizip
           BASE="https://raw.githubusercontent.com/madler/zlib/v1.3.1/contrib/minizip"
           for f in ioapi.h ioapi.c unzip.h unzip.c; do
-            curl -fsSL "$BASE/$f" -o "vendor/minizip/$f"
+            curl -fsSL "$BASE/$f" -o "WiiU/vendor/minizip/$f"
           done
 
       - name: Prepare font
         run: |
-          find /usr/share/fonts -name "Roboto-Bold.*" | head -1 | xargs -I{} cp {} wave_browser/font.ttf
-          test -s wave_browser/font.ttf
-          python3 -c "data=open('wave_browser/font.ttf','rb').read();open('wave_browser/font_data.h','w').write('static const unsigned char font_data[]={'+','.join(str(b) for b in data)+'};\\nstatic const unsigned int font_data_len='+str(len(data))+';\\n')"
+          find /usr/share/fonts -name "Roboto-Bold.*" | head -1 | xargs -I{} cp {} WiiU/wave_browser/font.ttf
+          test -s WiiU/wave_browser/font.ttf
+          python3 -c "data=open('WiiU/wave_browser/font.ttf','rb').read();open('WiiU/wave_browser/font_data.h','w').write('static const unsigned char font_data[]={'+','.join(str(b) for b in data)+'};\\nstatic const unsigned int font_data_len='+str(len(data))+';\\n')"
 
       - name: Require matching full WebKit engine
-        id: webkit
         shell: bash
         timeout-minutes: 5
         run: |
@@ -102,7 +99,6 @@ jobs:
           tar -xzf build/webkit-engine-artifact.tar.gz -C build/webkit-wiiu-artifact
           test -s build/webkit-wiiu-artifact/lib/libWebKitWKC.a
           test -s build/webkit-wiiu-artifact/include/WKCWebView.h
-          echo "wkc_available=1" >> "$GITHUB_OUTPUT"
           echo "Using full WebKit engine bundle from exact source commit $WEBKIT_SHA."
           ls -lh build/webkit-wiiu-artifact/lib/libWebKitWKC.a
 
@@ -113,19 +109,19 @@ jobs:
           test -s /opt/devkitpro/wums/include/rpxloader/rpxloader.h
           test -s /opt/devkitpro/wums/lib/librpxloader.a
 
-      - name: Build Wave Browser
-        run: make -j$(nproc) WKC_AVAILABLE=${{ steps.webkit.outputs.wkc_available }}
+      - name: Build Wii U Wave Browser
+        run: make clean && make -j$(nproc)
 
       - name: Validate meta.xml
         run: |
-          if [ ! -f meta.xml ]; then echo "meta.xml missing!" && exit 1; fi
-          xmllint --noout meta.xml
+          if [ ! -f WiiU/meta.xml ]; then echo "WiiU/meta.xml missing!" && exit 1; fi
+          xmllint --noout WiiU/meta.xml
 
       - name: Prepare release folder
         run: |
           mkdir -p WaveBrowser
-          cp WaveBrowser.wuhb WaveBrowser/
-          cp meta.xml WaveBrowser/
+          cp WiiU/WaveBrowser.wuhb WaveBrowser/
+          cp WiiU/meta.xml WaveBrowser/
 
       - name: Create release ZIP
         run: |
