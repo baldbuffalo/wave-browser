@@ -247,13 +247,48 @@ public:
         }
 
         // Preserve the important dynamic changes exposed by WebCore's AX tree.
+        if (!strcmp(eventName.data(), "BrailleLabelChanged")) {
+            WKC::String label = object.brailleLabel();
+            WKC::CString& text = label.utf8();
+            if (text.data() && text.length() > 0) {
+                char message[256] = {};
+                snprintf(message, sizeof(message), "Braille label: %.*s",
+                         static_cast<int>(text.length()), text.data());
+                set_accessibility_announcement(page, message, strlen(message));
+            }
+            return;
+        }
+        if (!strcmp(eventName.data(), "BrailleRoleDescriptionChanged")) {
+            WKC::String role = object.brailleRoleDescription();
+            WKC::CString& text = role.utf8();
+            if (text.data() && text.length() > 0) {
+                char message[256] = {};
+                snprintf(message, sizeof(message), "Braille role: %.*s",
+                         static_cast<int>(text.length()), text.data());
+                set_accessibility_announcement(page, message, strlen(message));
+            }
+            return;
+        }
+
         if (strcmp(eventName.data(), "FocusedUIElementChanged")
             && strcmp(eventName.data(), "ValueChanged")
             && strcmp(eventName.data(), "CheckedStateChanged")
             && strcmp(eventName.data(), "ExpandedChanged")
             && strcmp(eventName.data(), "SelectedTextChanged")
             && strcmp(eventName.data(), "SelectedChildrenChanged")
-            && strcmp(eventName.data(), "InvalidStatusChanged"))
+            && strcmp(eventName.data(), "InvalidStatusChanged")
+            && strcmp(eventName.data(), "NameChanged")
+            && strcmp(eventName.data(), "LabelChanged")
+            && strcmp(eventName.data(), "RoleChanged")
+            && strcmp(eventName.data(), "LanguageChanged")
+            && strcmp(eventName.data(), "KeyShortcutsChanged")
+            && strcmp(eventName.data(), "RequiredStatusChanged")
+            && strcmp(eventName.data(), "DisabledStateChanged")
+            && strcmp(eventName.data(), "ReadOnlyStatusChanged")
+            && strcmp(eventName.data(), "URLChanged")
+            && strcmp(eventName.data(), "LoadComplete")
+            && strcmp(eventName.data(), "NewDocumentLoadComplete")
+            && strcmp(eventName.data(), "FrameLoadComplete"))
             return;
 
         WKC::String accessibleName = object.accessibleName();
