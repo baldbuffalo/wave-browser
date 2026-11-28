@@ -64,6 +64,17 @@ jobs:
           test -s WiiU/wave_browser/font.ttf
           python3 -c "data=open('WiiU/wave_browser/font.ttf','rb').read();open('WiiU/wave_browser/font_data.h','w').write('static const unsigned char font_data[]={'+','.join(str(b) for b in data)+'};\\nstatic const unsigned int font_data_len='+str(len(data))+';\\n')"
 
+      - name: Verify Wii U Makefile source selection
+        shell: bash
+        run: |
+          set -euo pipefail
+          make -C WiiU -n all > "$RUNNER_TEMP/wiiu-make-plan.txt"
+          grep -Fq 'wave_browser/main.cpp' "$RUNNER_TEMP/wiiu-make-plan.txt"
+          grep -Fq 'wave_browser/webkit_engine.cpp' "$RUNNER_TEMP/wiiu-make-plan.txt"
+          grep -Fq 'wave_browser/gx2_gl_driver.cpp' "$RUNNER_TEMP/wiiu-make-plan.txt"
+          grep -Fq 'wuhbtool' "$RUNNER_TEMP/wiiu-make-plan.txt"
+          echo "Wii U build plan verified: WiiU/Makefile compiles its Wii U browser sources and produces WaveBrowser.wuhb."
+
       - name: Require matching full WebKit engine
         shell: bash
         timeout-minutes: 5
@@ -110,7 +121,7 @@ jobs:
           test -s /opt/devkitpro/wums/lib/librpxloader.a
 
       - name: Build Wii U Wave Browser
-        run: make clean && make -j$(nproc)
+        run: make -C WiiU clean && make -C WiiU -j$(nproc)
 
       - name: Validate meta.xml
         run: |
