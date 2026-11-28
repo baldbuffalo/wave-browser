@@ -231,7 +231,7 @@ public:
     bool selectItemAlignmentFollowsMenuWritingDirection() override { return false; }
     void numWheelEventHandlersChanged(unsigned) override { }
     void numTouchEventHandlersChanged(unsigned) override { }
-    bool hasOpenedPopup() override { return false; }
+    bool hasOpenedPopup() override { return webkit_engine_popup_is_open(); }
     void populateVisitedLinks() override { }
     WKCFloatRect customHighlightRect(WKC::Node*, const WKC::String&, const WKCFloatRect&) override { return {}; }
     void paintCustomHighlight(WKC::Node*, const WKC::String&, const WKCFloatRect&, const WKCFloatRect&, bool, bool) override { }
