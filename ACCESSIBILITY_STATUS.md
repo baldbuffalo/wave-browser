@@ -20,7 +20,7 @@ This tracker covers both repositories. A feature is not complete merely because 
 | Visible webpage focus indicator | Initial implementation | Draws a focus ring using the real WebCore accessibility object's viewport bounds. |
 | Accessible role and name feedback | Initial implementation | Displays the focused object's role description and accessible name. |
 | Text entry in focused form controls | Initial implementation | Uses the Wii U on-screen keyboard and forwards UTF-8 code points to WebKit. |
-| Dynamic focus synchronisation | Initial implementation | Uses WKC focus callbacks; live-region announcements still need a user-facing presentation and testing. |
+| Dynamic focus and live-region updates | Initial implementation | Uses WKC focus callbacks and displays text from non-Cocoa WebCore `LiveRegionChanged` notifications; timing and page-level behaviour still need testing. |
 | Links, buttons, headings, landmarks and form controls | Partial | Semantic browse navigation and press actions are connected; control-specific interactions still need work. |
 | Selects, menus, file pickers, complex widgets and editable rich text | Not complete | The current popup/dropdown and file chooser clients do not yet provide accessible UI. |
 | Browser chrome accessibility | Partial | Existing GamePad focus navigation remains separate from complete accessible names/roles for toolbar, tabs, settings and dialogs. |

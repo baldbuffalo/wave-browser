@@ -59,6 +59,8 @@ static WebKitEngineTitleCallback s_title_callback = nullptr;
 static char s_last_reported_title[256] = {};
 static bool s_accessibility_enabled = false;
 static WKC::AccessibilityObject s_accessibility_focus;
+static char s_accessibility_announcement[256] = {};
+static unsigned s_accessibility_announcement_frames = 0;
 static void webkit_engine_report_page_title()
 {
     if (!s_webview || !s_title_callback) return;
@@ -130,6 +132,29 @@ public:
         auto focused = s_webview->accessibilityFocusedObject();
         if (focused.isValid())
             s_accessibility_focus = focused;
+        s_dirty = true;
+    }
+    void postAccessibilityNotification(const WKC::AccessibilityObject& object,
+                                       const WKC::String& notificationName) override
+    {
+        if (!s_accessibility_enabled || !object.isValid() || object.isSecureField())
+            return;
+
+        WKC::CString& eventName = notificationName.utf8();
+        if (!eventName.data() || strcmp(eventName.data(), "LiveRegionChanged"))
+            return;
+
+        WKC::String announcement = object.announcementText();
+        WKC::CString& text = announcement.utf8();
+        if (!text.data() || text.length() <= 0)
+            return;
+
+        size_t length = static_cast<size_t>(text.length());
+        if (length >= sizeof(s_accessibility_announcement))
+            length = sizeof(s_accessibility_announcement) - 1;
+        memcpy(s_accessibility_announcement, text.data(), length);
+        s_accessibility_announcement[length] = '\0';
+        s_accessibility_announcement_frames = 240;
         s_dirty = true;
     }
     WKC::Page* createWindow(WKC::Frame*, const WKC::FrameLoadRequest&, const WKC::WindowFeatures&) override { return {}; }
@@ -1489,6 +1514,8 @@ void webkit_engine_navigate(const char* url)
 {
     if(!url) return;
     s_accessibility_focus = WKC::AccessibilityObject();
+    s_accessibility_announcement[0] = '\0';
+    s_accessibility_announcement_frames = 0;
     strncpy(s_url,url,sizeof(s_url)-1);
     s_last_reported_title[0] = '\0';
     if (s_available && s_webview) {
@@ -1512,6 +1539,11 @@ void webkit_engine_navigate(const char* url)
 
 void webkit_engine_tick(void)
 {
+    if (s_accessibility_announcement_frames && !--s_accessibility_announcement_frames) {
+        s_accessibility_announcement[0] = '\0';
+        s_dirty = true;
+    }
+
     // Drain main-thread tasks queued by the cURL worker before returning to the
     // browser UI loop. Without this, navigation can fetch bytes on the worker
     // but WebCore never receives the response/body callbacks to commit a page.
@@ -1807,6 +1839,8 @@ void webkit_engine_accessibility_set_enabled(bool enabled)
         if (s_accessibility_focus.isValid())
             s_accessibility_focus.setFocused(false);
         s_accessibility_focus = WKC::AccessibilityObject();
+        s_accessibility_announcement[0] = '\0';
+        s_accessibility_announcement_frames = 0;
         s_dirty = true;
     }
 }
@@ -1882,5 +1916,20 @@ bool webkit_engine_accessibility_get_focus_summary(char* role, size_t role_capac
         return false;
     copyAccessibilityString(s_accessibility_focus.roleDescription(), role, role_capacity);
     copyAccessibilityString(s_accessibility_focus.accessibleName(), name, name_capacity);
+    return true;
+}
+
+bool webkit_engine_accessibility_get_announcement(char* output, size_t capacity)
+{
+    if (!output || !capacity)
+        return false;
+    output[0] = '\0';
+    if (!s_accessibility_enabled || !s_accessibility_announcement[0])
+        return false;
+    size_t length = strlen(s_accessibility_announcement);
+    if (length >= capacity)
+        length = capacity - 1;
+    memcpy(output, s_accessibility_announcement, length);
+    output[length] = '\0';
     return true;
 }
