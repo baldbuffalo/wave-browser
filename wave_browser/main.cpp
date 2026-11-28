@@ -113,6 +113,7 @@ static int s_active_tab = 0;
 
 static bool s_in_settings       = false;
 static bool s_show_tab_switcher = false;
+static bool s_page_accessibility_mode = false;
 
 // ─── Data-driven UI focus ─────────────────────────────────────────────────────
 
@@ -130,6 +131,9 @@ static int s_stick_held = 0;
 static int s_switcher_stick_held = 0;
 
 static void open_url_keyboard();
+static void open_page_text_keyboard();
+static void set_page_accessibility_mode(bool enabled);
+static void handle_page_accessibility_input(uint32_t buttons);
 static void select_tab(int index);
 static void sync_active_tab_url();
 static void close_tab_at(int index);
