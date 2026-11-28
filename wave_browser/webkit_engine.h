@@ -57,6 +57,20 @@ void webkit_engine_touch_up(int x, int y);
 void webkit_engine_key_down(int keycode);
 void webkit_engine_key_up(int keycode);
 
+// Webpage accessibility browse mode; direction is -1 (previous) or +1 (next).
+void webkit_engine_accessibility_set_enabled(bool enabled);
+bool webkit_engine_accessibility_move(int direction, bool headings_only);
+bool webkit_engine_accessibility_activate(void);
+bool webkit_engine_accessibility_is_text_control(void);
+bool webkit_engine_accessibility_get_focus_bounds(float* x, float* y,
+                                                   float* width, float* height);
+bool webkit_engine_accessibility_get_focus_summary(char* role, size_t role_capacity,
+                                                    char* name, size_t name_capacity);
+bool webkit_engine_accessibility_get_focus_description(char* output, size_t capacity);
+bool webkit_engine_accessibility_get_focus_value(char* output, size_t capacity);
+bool webkit_engine_accessibility_get_focus_state(char* output, size_t capacity);
+bool webkit_engine_accessibility_get_announcement(char* output, size_t capacity);
+
 // True if WKC was successfully initialised and can render pages.
 bool webkit_engine_available(void);
 
