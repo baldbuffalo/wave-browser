@@ -533,6 +533,9 @@ static void draw_browser_ui()
         } else {
             ui_text(s_renderer, s_font_sm, "Waiting for webpage accessibility tree...", 14, TV_H - 30, COL_WHITE, 0);
         }
+        ui_text(s_renderer, s_font_sm,
+                "UP/DOWN: elements  LEFT/RIGHT: headings  A: activate/text  B/R: exit",
+                TV_W - 14, TV_H - 7, COL_WHITE_DIM, 2);
     }
 
     draw_pro_hand_pointer();
@@ -1417,6 +1420,18 @@ static void handle_wii_remote_input(KPADStatus* kp)
 {
     if (!kp) return;
     uint32_t btn = kp->trigger;
+
+    if (s_page_accessibility_mode) {
+        uint32_t accessibilityButtons = 0;
+        if (btn & WPAD_BUTTON_UP) accessibilityButtons |= VPAD_BUTTON_UP;
+        if (btn & WPAD_BUTTON_DOWN) accessibilityButtons |= VPAD_BUTTON_DOWN;
+        if (btn & WPAD_BUTTON_LEFT) accessibilityButtons |= VPAD_BUTTON_LEFT;
+        if (btn & WPAD_BUTTON_RIGHT) accessibilityButtons |= VPAD_BUTTON_RIGHT;
+        if (btn & WPAD_BUTTON_A) accessibilityButtons |= VPAD_BUTTON_A;
+        if (btn & WPAD_BUTTON_B) accessibilityButtons |= VPAD_BUTTON_B;
+        handle_page_accessibility_input(accessibilityButtons);
+        return;
+    }
 
     if (btn & WPAD_BUTTON_UP) {
         if (s_focus_row == 1) { s_focus_row = 0; s_focus_col = 3; }
