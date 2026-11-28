@@ -1946,7 +1946,7 @@ bool webkit_engine_accessibility_activate(void)
 bool webkit_engine_accessibility_is_text_control(void)
 {
     return s_accessibility_enabled && s_accessibility_focus.isValid() &&
-           s_accessibility_focus.isTextControl();
+           (s_accessibility_focus.isTextControl() || s_accessibility_focus.isEditableWebArea());
 }
 
 bool webkit_engine_accessibility_get_focus_bounds(float* x, float* y, float* width, float* height)
