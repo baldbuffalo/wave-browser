@@ -296,6 +296,7 @@ static bool s_show_tab_switcher = false;
 static int s_focus_row = 0;
 static int s_focus_col = 3;
 static bool s_page_accessibility_mode = false;
+static int s_accessibility_navigation_type = WEBKIT_ACCESSIBILITY_NAVIGATION_ALL;
 static int s_stick_held   = 0;  // GamePad left stick repeat
 static int s_wii_stick_held = 0;  // Nunchuk stick repeat
 
@@ -657,7 +658,7 @@ static void draw_browser_ui()
     ui_text(s_renderer, s_font_sm, focus_label, TV_W/2, TV_H-26, COL_WHITE_DIM, 1);
 
     const char* hint = s_page_accessibility_mode
-        ? "ACCESSIBILITY: UP/DOWN browse elements  LEFT/RIGHT browse headings  A: activate  B/R: exit"
+        ? "ACCESSIBILITY: UP/DOWN browse category  LEFT/RIGHT headings  L/R: category  A: activate  B: exit"
         : (g_settings.improved_multitasking
             ? "UP/DOWN: rows  LEFT/RIGHT: move  A: select  B: back  X: new tab  Y: close tab  SELECT: tab view"
             : "UP/DOWN: rows  LEFT/RIGHT: move  A: select  B: back  X: new tab  Y: close tab");
@@ -684,24 +685,55 @@ static void draw_browser_ui()
         char value[160] = {};
         char states[160] = {};
         char announcement[192] = {};
-        ui_rect(s_renderer, 0, TV_H - 150, TV_W, 150, SDL_Color{0x12, 0x18, 0x28, 0xFF});
+        char braille_label[160] = {};
+        char braille_role[160] = {};
+        char language[96] = {};
+        char link_url[192] = {};
+        char shortcuts[96] = {};
+        ui_rect(s_renderer, 0, TV_H - 184, TV_W, 184, SDL_Color{0x12, 0x18, 0x28, 0xFF});
         if (webkit_engine_accessibility_get_focus_summary(role, sizeof(role), name, sizeof(name))) {
-            ui_text(s_renderer, s_font_sm, role[0] ? role : "Page element", 14, TV_H - 134, COL_GREEN, 0);
-            ui_text(s_renderer, s_font_sm, name[0] ? name : "Unnamed element", 14, TV_H - 112, COL_WHITE, 0);
+            ui_text(s_renderer, s_font_sm, role[0] ? role : "Page element", 14, TV_H - 166, COL_GREEN, 0);
+            ui_text(s_renderer, s_font_sm, name[0] ? name : "Unnamed element", 14, TV_H - 144, COL_WHITE, 0);
         } else {
-            ui_text(s_renderer, s_font_sm, "Waiting for webpage accessibility tree...", 14, TV_H - 112, COL_WHITE, 0);
+            ui_text(s_renderer, s_font_sm, "Waiting for webpage accessibility tree...", 14, TV_H - 144, COL_WHITE, 0);
         }
         if (webkit_engine_accessibility_get_focus_description(description, sizeof(description)))
-            ui_text(s_renderer, s_font_sm, description, 14, TV_H - 90, COL_WHITE_DIM, 0);
+            ui_text(s_renderer, s_font_sm, description, 14, TV_H - 122, COL_WHITE_DIM, 0);
         if (webkit_engine_accessibility_get_focus_value(value, sizeof(value)))
-            ui_text(s_renderer, s_font_sm, value, 14, TV_H - 68, COL_WHITE, 0);
+            ui_text(s_renderer, s_font_sm, value, 14, TV_H - 100, COL_WHITE, 0);
         if (webkit_engine_accessibility_get_focus_state(states, sizeof(states)))
-            ui_text(s_renderer, s_font_sm, states, 14, TV_H - 46, COL_WHITE_DIM, 0);
+            ui_text(s_renderer, s_font_sm, states, 14, TV_H - 78, COL_WHITE_DIM, 0);
         if (webkit_engine_accessibility_get_announcement(announcement, sizeof(announcement)))
-            ui_text(s_renderer, s_font_sm, announcement, 14, TV_H - 24, COL_GREEN, 0);
+            ui_text(s_renderer, s_font_sm, announcement, 14, TV_H - 56, COL_GREEN, 0);
+
+        if (!webkit_engine_accessibility_get_focus_braille_label(braille_label, sizeof(braille_label)))
+            snprintf(braille_label, sizeof(braille_label), "(not supplied)");
+        if (!webkit_engine_accessibility_get_focus_braille_role_description(braille_role, sizeof(braille_role)))
+            snprintf(braille_role, sizeof(braille_role), "(default role)");
+        if (!webkit_engine_accessibility_get_focus_language(language, sizeof(language)))
+            snprintf(language, sizeof(language), "(not specified)");
+        if (!webkit_engine_accessibility_get_focus_link_url(link_url, sizeof(link_url)))
+            snprintf(link_url, sizeof(link_url), "(not a link)");
+        if (!webkit_engine_accessibility_get_focus_key_shortcuts(shortcuts, sizeof(shortcuts)))
+            snprintf(shortcuts, sizeof(shortcuts), "(none)");
+        char metadata_line[224] = {};
+        snprintf(metadata_line, sizeof(metadata_line), "Braille label: %.140s", braille_label);
+        ui_text(s_renderer, s_font_sm, metadata_line, 650, TV_H - 166, COL_GREEN, 0);
+        snprintf(metadata_line, sizeof(metadata_line), "Braille role: %.140s", braille_role);
+        ui_text(s_renderer, s_font_sm, metadata_line, 650, TV_H - 144, COL_WHITE, 0);
+        snprintf(metadata_line, sizeof(metadata_line), "Language: %.140s", language);
+        ui_text(s_renderer, s_font_sm, metadata_line, 650, TV_H - 122, COL_WHITE_DIM, 0);
+        snprintf(metadata_line, sizeof(metadata_line), "Link target: %.140s", link_url);
+        ui_text(s_renderer, s_font_sm, metadata_line, 650, TV_H - 100, COL_WHITE, 0);
+        snprintf(metadata_line, sizeof(metadata_line), "Keyboard shortcuts: %.140s", shortcuts);
+        ui_text(s_renderer, s_font_sm, metadata_line, 650, TV_H - 78, COL_WHITE_DIM, 0);
+        char mode_line[96] = {};
+        snprintf(mode_line, sizeof(mode_line), "Browse mode: %s  |  L/R or +/-: change category",
+                 accessibility_navigation_type_name());
+        ui_text(s_renderer, s_font_sm, mode_line, TV_W - 14, TV_H - 34, COL_GREEN, 2);
         ui_text(s_renderer, s_font_sm,
-                "UP/DOWN: elements  LEFT/RIGHT: headings  A: activate/text  B/R: exit",
-                TV_W - 14, TV_H - 5, COL_WHITE_DIM, 2);
+                "UP/DOWN: previous/next  LEFT/RIGHT: headings  A: activate  B: exit",
+                TV_W - 14, TV_H - 12, COL_WHITE_DIM, 2);
     }
 
     draw_webkit_dropdown_popup();
@@ -1548,6 +1580,27 @@ static void focus_activate()
     }
 }
 
+static const char* accessibility_navigation_type_name()
+{
+    static const char* names[] = {
+        "All content", "Headings", "Links", "Landmarks",
+        "Form controls", "Images", "Text", "Tables"
+    };
+    if (s_accessibility_navigation_type < 0 ||
+        s_accessibility_navigation_type >= WEBKIT_ACCESSIBILITY_NAVIGATION_COUNT)
+        s_accessibility_navigation_type = WEBKIT_ACCESSIBILITY_NAVIGATION_ALL;
+    return names[s_accessibility_navigation_type];
+}
+
+static void change_accessibility_navigation_type(int direction)
+{
+    const int count = WEBKIT_ACCESSIBILITY_NAVIGATION_COUNT;
+    s_accessibility_navigation_type =
+        (s_accessibility_navigation_type + direction + count) % count;
+    webkit_engine_accessibility_move_to_type(
+        1, static_cast<WebKitAccessibilityNavigationType>(s_accessibility_navigation_type));
+}
+
 static void set_page_accessibility_mode(bool enabled)
 {
     if (s_page_accessibility_mode == enabled)
@@ -1555,7 +1608,8 @@ static void set_page_accessibility_mode(bool enabled)
     s_page_accessibility_mode = enabled;
     webkit_engine_accessibility_set_enabled(enabled);
     if (enabled)
-        webkit_engine_accessibility_move(1, false);
+        webkit_engine_accessibility_move_to_type(
+            1, static_cast<WebKitAccessibilityNavigationType>(s_accessibility_navigation_type));
 }
 
 static void handle_page_accessibility_input(uint32_t buttons)
@@ -1572,14 +1626,20 @@ static void handle_page_accessibility_input(uint32_t buttons)
         set_page_accessibility_mode(false);
         return;
     }
+    if (buttons & VPAD_BUTTON_L)
+        change_accessibility_navigation_type(-1);
+    if (buttons & VPAD_BUTTON_R)
+        change_accessibility_navigation_type(1);
     if (buttons & VPAD_BUTTON_UP)
-        webkit_engine_accessibility_move(-1, false);
+        webkit_engine_accessibility_move_to_type(
+            -1, static_cast<WebKitAccessibilityNavigationType>(s_accessibility_navigation_type));
     if (buttons & VPAD_BUTTON_DOWN)
-        webkit_engine_accessibility_move(1, false);
+        webkit_engine_accessibility_move_to_type(
+            1, static_cast<WebKitAccessibilityNavigationType>(s_accessibility_navigation_type));
     if (buttons & VPAD_BUTTON_LEFT)
-        webkit_engine_accessibility_move(-1, true);
+        webkit_engine_accessibility_move_to_type(-1, WEBKIT_ACCESSIBILITY_NAVIGATION_HEADINGS);
     if (buttons & VPAD_BUTTON_RIGHT)
-        webkit_engine_accessibility_move(1, true);
+        webkit_engine_accessibility_move_to_type(1, WEBKIT_ACCESSIBILITY_NAVIGATION_HEADINGS);
     if (buttons & VPAD_BUTTON_A) {
         if (webkit_engine_accessibility_is_text_control())
             open_page_text_keyboard();
@@ -1610,6 +1670,8 @@ static void handle_wii_remote_input(KPADStatus* kp)
         if (btn & WPAD_BUTTON_DOWN) accessibilityButtons |= VPAD_BUTTON_DOWN;
         if (btn & WPAD_BUTTON_LEFT) accessibilityButtons |= VPAD_BUTTON_LEFT;
         if (btn & WPAD_BUTTON_RIGHT) accessibilityButtons |= VPAD_BUTTON_RIGHT;
+        if (btn & WPAD_BUTTON_MINUS) accessibilityButtons |= VPAD_BUTTON_L;
+        if (btn & WPAD_BUTTON_PLUS) accessibilityButtons |= VPAD_BUTTON_R;
         if (btn & WPAD_BUTTON_A) accessibilityButtons |= VPAD_BUTTON_A;
         if (btn & WPAD_BUTTON_B) accessibilityButtons |= VPAD_BUTTON_B;
         handle_page_accessibility_input(accessibilityButtons);
@@ -1751,8 +1813,8 @@ static void handle_input(VPADStatus* vpad)
         s_tp_page_touch = false;
     }
 
-    if (btn & VPAD_BUTTON_R) {
-        set_page_accessibility_mode(!s_page_accessibility_mode);
+    if ((btn & VPAD_BUTTON_R) && !s_page_accessibility_mode) {
+        set_page_accessibility_mode(true);
         return;
     }
     if (s_page_accessibility_mode) {

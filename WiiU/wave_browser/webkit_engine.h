@@ -58,9 +58,21 @@ void webkit_engine_key_down(int keycode);
 void webkit_engine_key_up(int keycode);
 
 // Webpage accessibility browse mode. Direction is -1 (previous) or +1 (next).
-// headings_only restricts navigation to heading objects.
+typedef enum WebKitAccessibilityNavigationType {
+    WEBKIT_ACCESSIBILITY_NAVIGATION_ALL = 0,
+    WEBKIT_ACCESSIBILITY_NAVIGATION_HEADINGS,
+    WEBKIT_ACCESSIBILITY_NAVIGATION_LINKS,
+    WEBKIT_ACCESSIBILITY_NAVIGATION_LANDMARKS,
+    WEBKIT_ACCESSIBILITY_NAVIGATION_CONTROLS,
+    WEBKIT_ACCESSIBILITY_NAVIGATION_IMAGES,
+    WEBKIT_ACCESSIBILITY_NAVIGATION_TEXT,
+    WEBKIT_ACCESSIBILITY_NAVIGATION_TABLES,
+    WEBKIT_ACCESSIBILITY_NAVIGATION_COUNT
+} WebKitAccessibilityNavigationType;
+
 void webkit_engine_accessibility_set_enabled(bool enabled);
 bool webkit_engine_accessibility_move(int direction, bool headings_only);
+bool webkit_engine_accessibility_move_to_type(int direction, WebKitAccessibilityNavigationType type);
 bool webkit_engine_accessibility_activate(void);
 bool webkit_engine_accessibility_is_text_control(void);
 bool webkit_engine_accessibility_get_focus_bounds(float* x, float* y, float* width, float* height);
@@ -79,6 +91,11 @@ void webkit_engine_popup_cancel(void);
 bool webkit_engine_accessibility_get_focus_description(char* output, size_t capacity);
 bool webkit_engine_accessibility_get_focus_value(char* output, size_t capacity);
 bool webkit_engine_accessibility_get_focus_state(char* output, size_t capacity);
+bool webkit_engine_accessibility_get_focus_braille_label(char* output, size_t capacity);
+bool webkit_engine_accessibility_get_focus_braille_role_description(char* output, size_t capacity);
+bool webkit_engine_accessibility_get_focus_language(char* output, size_t capacity);
+bool webkit_engine_accessibility_get_focus_link_url(char* output, size_t capacity);
+bool webkit_engine_accessibility_get_focus_key_shortcuts(char* output, size_t capacity);
 
 // True if WKC was successfully initialised and can render pages.
 bool webkit_engine_available(void);
