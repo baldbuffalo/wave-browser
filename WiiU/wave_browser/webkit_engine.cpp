@@ -1813,19 +1813,48 @@ static void focusAccessibilityObject(const WKC::AccessibilityObject& object)
     s_dirty = true;
 }
 
-static void copyAccessibilityString(const WKC::String& value, char* output, size_t capacity)
+static bool copyAccessibilityString(const WKC::String& value, char* output, size_t capacity)
 {
     if (!output || !capacity)
-        return;
+        return false;
     output[0] = '\0';
     WKC::CString& utf8 = value.utf8();
     if (!utf8.data() || utf8.length() <= 0)
-        return;
-    size_t length = static_cast<size_t>(utf8.length());
-    if (length >= capacity)
+        return false;
+
+    size_t sourceLength = static_cast<size_t>(utf8.length());
+    size_t length = sourceLength;
+    if (length >= capacity) {
         length = capacity - 1;
+        // Do not leave a partial UTF-8 code point at the end of a truncated label.
+        while (length && (static_cast<unsigned char>(utf8.data()[length]) & 0xC0) == 0x80)
+            --length;
+    }
     memcpy(output, utf8.data(), length);
     output[length] = '\0';
+    return length > 0;
+}
+
+static void appendAccessibilityState(char* output, size_t capacity, const char* state)
+{
+    if (!output || !capacity || !state || !state[0])
+        return;
+    size_t used = strlen(output);
+    if (used >= capacity - 1)
+        return;
+    if (used) {
+        const char separator[] = "; ";
+        size_t count = sizeof(separator) - 1;
+        if (used + count >= capacity)
+            return;
+        memcpy(output + used, separator, count);
+        used += count;
+    }
+    size_t count = strlen(state);
+    if (count > capacity - used - 1)
+        count = capacity - used - 1;
+    memcpy(output + used, state, count);
+    output[used + count] = '\0';
 }
 }
 
@@ -1916,6 +1945,111 @@ bool webkit_engine_accessibility_get_focus_summary(char* role, size_t role_capac
         return false;
     copyAccessibilityString(s_accessibility_focus.roleDescription(), role, role_capacity);
     copyAccessibilityString(s_accessibility_focus.accessibleName(), name, name_capacity);
+    return true;
+}
+
+bool webkit_engine_accessibility_get_focus_description(char* output, size_t capacity)
+{
+    if (!s_accessibility_enabled || !s_accessibility_focus.isValid() || !output || !capacity)
+        return false;
+    if (copyAccessibilityString(s_accessibility_focus.description(), output, capacity))
+        return true;
+    return copyAccessibilityString(s_accessibility_focus.extendedDescription(), output, capacity);
+}
+
+bool webkit_engine_accessibility_get_focus_value(char* output, size_t capacity)
+{
+    if (!s_accessibility_enabled || !s_accessibility_focus.isValid() || !output || !capacity)
+        return false;
+    output[0] = '\0';
+
+    if (s_accessibility_focus.isSecureField()) {
+        snprintf(output, capacity, "Secure input; value hidden");
+        return true;
+    }
+
+    WKC::String currentValue = s_accessibility_focus.value();
+    if (copyAccessibilityString(currentValue, output, capacity)) {
+        char prefixed[192] = {};
+        snprintf(prefixed, sizeof(prefixed), "Value: %s", output);
+        snprintf(output, capacity, "%s", prefixed);
+        return true;
+    }
+
+    if (copyAccessibilityString(s_accessibility_focus.valueDescription(), output, capacity)) {
+        char prefixed[192] = {};
+        snprintf(prefixed, sizeof(prefixed), "Value: %s", output);
+        snprintf(output, capacity, "%s", prefixed);
+        return true;
+    }
+
+    if (s_accessibility_focus.supportsRangeValue()) {
+        snprintf(output, capacity, "Value: %.3g (%.3g to %.3g)",
+                 s_accessibility_focus.rangeValue(),
+                 s_accessibility_focus.minimumRangeValue(),
+                 s_accessibility_focus.maximumRangeValue());
+        return true;
+    }
+
+    if (copyAccessibilityString(s_accessibility_focus.placeholderValue(), output, capacity)) {
+        char prefixed[192] = {};
+        snprintf(prefixed, sizeof(prefixed), "Placeholder: %s", output);
+        snprintf(output, capacity, "%s", prefixed);
+        return true;
+    }
+    return false;
+}
+
+bool webkit_engine_accessibility_get_focus_state(char* output, size_t capacity)
+{
+    if (!s_accessibility_enabled || !s_accessibility_focus.isValid() || !output || !capacity)
+        return false;
+    output[0] = '\0';
+
+    const auto& object = s_accessibility_focus;
+    if (!object.isEnabled())
+        appendAccessibilityState(output, capacity, "Disabled");
+    if (object.isSecureField())
+        appendAccessibilityState(output, capacity, "Secure input");
+    if (object.isCheckbox() || object.isRadioButton() || object.isSwitch()) {
+        if (object.isIndeterminate())
+            appendAccessibilityState(output, capacity, "Mixed");
+        else
+            appendAccessibilityState(output, capacity, object.isChecked() ? "Checked" : "Not checked");
+    }
+    if (object.isSelected())
+        appendAccessibilityState(output, capacity, "Selected");
+    if (object.hasPopup())
+        appendAccessibilityState(output, capacity, object.isExpanded() ? "Expanded" : "Collapsed");
+    else if (object.isExpanded())
+        appendAccessibilityState(output, capacity, "Expanded");
+    if (object.isRequired())
+        appendAccessibilityState(output, capacity, "Required");
+    if (object.isBusy())
+        appendAccessibilityState(output, capacity, "Busy");
+    if (object.isPressed())
+        appendAccessibilityState(output, capacity, "Pressed");
+    if (object.isMultiSelectable())
+        appendAccessibilityState(output, capacity, "Multiselectable");
+    if (object.isModal())
+        appendAccessibilityState(output, capacity, "Modal");
+    if (object.isVisited())
+        appendAccessibilityState(output, capacity, "Visited");
+    if (object.isTextControl() && object.isEnabled() && !object.canSetValue())
+        appendAccessibilityState(output, capacity, "Not editable");
+    if (object.isHeading() && object.headingLevel()) {
+        char level[32] = {};
+        snprintf(level, sizeof(level), "Heading level %u", object.headingLevel());
+        appendAccessibilityState(output, capacity, level);
+    }
+    if (object.posInSet() > 0 && object.setSize() > 0) {
+        char position[48] = {};
+        snprintf(position, sizeof(position), "Item %d of %d", object.posInSet(), object.setSize());
+        appendAccessibilityState(output, capacity, position);
+    }
+
+    if (!output[0])
+        snprintf(output, capacity, "No additional state");
     return true;
 }
 

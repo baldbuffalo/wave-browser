@@ -524,21 +524,30 @@ static void draw_browser_ui()
                 ui_focus_ring(s_renderer, rx, ry, rw, rh);
         }
 
-        char role[96] = {};
-        char name[192] = {};
-        char announcement[256] = {};
-        ui_rect(s_renderer, 0, TV_H - 104, TV_W, 104, SDL_Color{0x12, 0x18, 0x28, 0xFF});
+        char role[80] = {};
+        char name[160] = {};
+        char description[160] = {};
+        char value[160] = {};
+        char states[160] = {};
+        char announcement[192] = {};
+        ui_rect(s_renderer, 0, TV_H - 150, TV_W, 150, SDL_Color{0x12, 0x18, 0x28, 0xFF});
         if (webkit_engine_accessibility_get_focus_summary(role, sizeof(role), name, sizeof(name))) {
-            ui_text(s_renderer, s_font_sm, role[0] ? role : "Page element", 14, TV_H - 80, COL_GREEN, 0);
-            ui_text(s_renderer, s_font_sm, name[0] ? name : "Unnamed element", 14, TV_H - 58, COL_WHITE, 0);
+            ui_text(s_renderer, s_font_sm, role[0] ? role : "Page element", 14, TV_H - 134, COL_GREEN, 0);
+            ui_text(s_renderer, s_font_sm, name[0] ? name : "Unnamed element", 14, TV_H - 112, COL_WHITE, 0);
         } else {
-            ui_text(s_renderer, s_font_sm, "Waiting for webpage accessibility tree...", 14, TV_H - 58, COL_WHITE, 0);
+            ui_text(s_renderer, s_font_sm, "Waiting for webpage accessibility tree...", 14, TV_H - 112, COL_WHITE, 0);
         }
+        if (webkit_engine_accessibility_get_focus_description(description, sizeof(description)))
+            ui_text(s_renderer, s_font_sm, description, 14, TV_H - 90, COL_WHITE_DIM, 0);
+        if (webkit_engine_accessibility_get_focus_value(value, sizeof(value)))
+            ui_text(s_renderer, s_font_sm, value, 14, TV_H - 68, COL_WHITE, 0);
+        if (webkit_engine_accessibility_get_focus_state(states, sizeof(states)))
+            ui_text(s_renderer, s_font_sm, states, 14, TV_H - 46, COL_WHITE_DIM, 0);
         if (webkit_engine_accessibility_get_announcement(announcement, sizeof(announcement)))
-            ui_text(s_renderer, s_font_sm, announcement, 14, TV_H - 36, COL_GREEN, 0);
+            ui_text(s_renderer, s_font_sm, announcement, 14, TV_H - 24, COL_GREEN, 0);
         ui_text(s_renderer, s_font_sm,
                 "UP/DOWN: elements  LEFT/RIGHT: headings  A: activate/text  B/R: exit",
-                TV_W - 14, TV_H - 7, COL_WHITE_DIM, 2);
+                TV_W - 14, TV_H - 5, COL_WHITE_DIM, 2);
     }
 
     draw_pro_hand_pointer();

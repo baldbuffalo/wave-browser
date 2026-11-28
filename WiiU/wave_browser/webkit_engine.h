@@ -56,6 +56,9 @@ bool webkit_engine_accessibility_get_focus_bounds(float* x, float* y, float* wid
 bool webkit_engine_accessibility_get_focus_summary(char* role, size_t role_capacity,
                                                      char* name, size_t name_capacity);
 bool webkit_engine_accessibility_get_announcement(char* output, size_t capacity);
+bool webkit_engine_accessibility_get_focus_description(char* output, size_t capacity);
+bool webkit_engine_accessibility_get_focus_value(char* output, size_t capacity);
+bool webkit_engine_accessibility_get_focus_state(char* output, size_t capacity);
 
 // True if WKC was successfully initialised and can render pages.
 bool webkit_engine_available(void);
