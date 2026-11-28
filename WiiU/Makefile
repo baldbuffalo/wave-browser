@@ -1,7 +1,7 @@
 #---------------------------------------------------------------------------------
 # Wave Browser - Wii U build
 #---------------------------------------------------------------------------------
-# This is the repository's only Makefile.
+# This is the single application build Makefile for the Wii U target.
 # Run from the repository root with: make -C WiiU [target]
 # Or run from this directory with: make [target]
 #
