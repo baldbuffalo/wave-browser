@@ -96,6 +96,9 @@ bool webkit_engine_accessibility_get_focus_braille_role_description(char* output
 bool webkit_engine_accessibility_get_focus_language(char* output, size_t capacity);
 bool webkit_engine_accessibility_get_focus_link_url(char* output, size_t capacity);
 bool webkit_engine_accessibility_get_focus_key_shortcuts(char* output, size_t capacity);
+bool webkit_engine_accessibility_get_focus_selected_text(char* output, size_t capacity);
+bool webkit_engine_accessibility_get_focus_invalid_status(char* output, size_t capacity);
+bool webkit_engine_accessibility_get_focus_table_context(char* output, size_t capacity);
 
 // True if WKC was successfully initialised and can render pages.
 bool webkit_engine_available(void);

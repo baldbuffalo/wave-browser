@@ -705,7 +705,9 @@ static void draw_browser_ui()
         char language[96] = {};
         char link_url[192] = {};
         char shortcuts[96] = {};
-        ui_rect(s_renderer, 0, TV_H - 184, TV_W, 184, SDL_Color{0x12, 0x18, 0x28, 0xFF});
+        char table_context[128] = {};
+        char selected_text[160] = {};
+        ui_rect(s_renderer, 0, TV_H - 206, TV_W, 206, SDL_Color{0x12, 0x18, 0x28, 0xFF});
         if (webkit_engine_accessibility_get_focus_summary(role, sizeof(role), name, sizeof(name))) {
             ui_text(s_renderer, s_font_sm, role[0] ? role : "Page element", 14, TV_H - 166, COL_GREEN, 0);
             ui_text(s_renderer, s_font_sm, name[0] ? name : "Unnamed element", 14, TV_H - 144, COL_WHITE, 0);
@@ -720,6 +722,13 @@ static void draw_browser_ui()
             ui_text(s_renderer, s_font_sm, states, 14, TV_H - 78, COL_WHITE_DIM, 0);
         if (webkit_engine_accessibility_get_announcement(announcement, sizeof(announcement)))
             ui_text(s_renderer, s_font_sm, announcement, 14, TV_H - 56, COL_GREEN, 0);
+        if (webkit_engine_accessibility_get_focus_table_context(table_context, sizeof(table_context)))
+            ui_text(s_renderer, s_font_sm, table_context, 14, TV_H - 34, COL_WHITE, 0);
+        if (webkit_engine_accessibility_get_focus_selected_text(selected_text, sizeof(selected_text))) {
+            char selected_line[192] = {};
+            snprintf(selected_line, sizeof(selected_line), "Selected: %.160s", selected_text);
+            ui_text(s_renderer, s_font_sm, selected_line, 14, TV_H - 12, COL_WHITE_DIM, 0);
+        }
 
         if (!webkit_engine_accessibility_get_focus_braille_label(braille_label, sizeof(braille_label)))
             snprintf(braille_label, sizeof(braille_label), "(not supplied)");

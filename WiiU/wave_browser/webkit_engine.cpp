@@ -2255,6 +2255,9 @@ bool webkit_engine_accessibility_get_focus_state(char* output, size_t capacity)
         snprintf(position, sizeof(position), "Item %d of %d", object.posInSet(), object.setSize());
         appendAccessibilityState(output, capacity, position);
     }
+    char invalidStatus[96] = {};
+    if (copyAccessibilityString(object.invalidStatus(), invalidStatus, sizeof(invalidStatus)))
+        appendAccessibilityState(output, capacity, invalidStatus);
 
     if (!output[0])
         snprintf(output, capacity, "No additional state");
@@ -2304,6 +2307,87 @@ bool webkit_engine_accessibility_get_focus_key_shortcuts(char* output, size_t ca
     output[0] = '\0';
     return s_accessibility_enabled && active_accessibility_focus().isValid()
         && copyAccessibilityString(active_accessibility_focus().keyShortcuts(), output, capacity);
+}
+
+bool webkit_engine_accessibility_get_focus_selected_text(char* output, size_t capacity)
+{
+    if (!output || !capacity)
+        return false;
+    output[0] = '\0';
+    if (!s_accessibility_enabled || !active_accessibility_focus().isValid()
+        || active_accessibility_focus().isSecureField())
+        return false;
+    return copyAccessibilityString(active_accessibility_focus().selectedText(), output, capacity);
+}
+
+bool webkit_engine_accessibility_get_focus_invalid_status(char* output, size_t capacity)
+{
+    if (!output || !capacity)
+        return false;
+    output[0] = '\0';
+    return s_accessibility_enabled && active_accessibility_focus().isValid()
+        && copyAccessibilityString(active_accessibility_focus().invalidStatus(), output, capacity);
+}
+
+bool webkit_engine_accessibility_get_focus_table_context(char* output, size_t capacity)
+{
+    if (!output || !capacity)
+        return false;
+    output[0] = '\0';
+    if (!s_accessibility_enabled || !active_accessibility_focus().isValid())
+        return false;
+
+    WKC::AccessibilityObject current = active_accessibility_focus();
+    WKC::AccessibilityObject cell;
+    WKC::AccessibilityObject row;
+    WKC::AccessibilityObject table;
+
+    for (unsigned depth = 0; depth < 64 && current.isValid(); ++depth) {
+        if (current.isTableCell()) {
+            cell = current;
+            break;
+        }
+        if (current.isTableRow()) {
+            row = current;
+            break;
+        }
+        if (current.isTable()) {
+            table = current;
+            break;
+        }
+        current = current.parent();
+    }
+
+    if (cell.isValid()) {
+        row = cell.parent();
+        for (unsigned depth = 0; depth < 64 && row.isValid() && !row.isTableRow(); ++depth)
+            row = row.parent();
+        table = row.isValid() ? row.parent() : cell.parent();
+    }
+
+    for (unsigned depth = 0; depth < 64 && table.isValid() && !table.isTable(); ++depth)
+        table = table.parent();
+
+    if (table.isValid() && table.isTable()) {
+        unsigned rows = table.rowCount();
+        unsigned columns = table.columnCount();
+        if (cell.isValid() && row.isValid()) {
+            snprintf(output, capacity, "Row %u of %u, column %u of %u",
+                     row.rowIndex() + 1, rows, cell.columnIndex() + 1, columns);
+        } else if (row.isValid()) {
+            snprintf(output, capacity, "Row %u of %u, %u columns",
+                     row.rowIndex() + 1, rows, columns);
+        } else {
+            snprintf(output, capacity, "Table: %u rows, %u columns", rows, columns);
+        }
+        return true;
+    }
+
+    if (row.isValid()) {
+        snprintf(output, capacity, "Table row %u", row.rowIndex() + 1);
+        return true;
+    }
+    return false;
 }
 
 bool webkit_engine_accessibility_get_announcement(char* output, size_t capacity)
