@@ -1074,7 +1074,7 @@ static void focus_activate()
 
 static void handle_wii_remote_input(KPADStatus* kp)
 {
-    if (!kp) return;
+    if (!kp || s_page_accessibility_mode) return;
     uint32_t btn = kp->trigger;
 
     // The D-pad, A/B buttons and Nunchuk stick are merged into VPADStatus
@@ -1111,9 +1111,47 @@ static void handle_wii_remote_input(KPADStatus* kp)
 
 // ─── Main input handler ───────────────────────────────────────────────────────
 
+static void set_page_accessibility_mode(bool enabled)
+{
+    if (s_page_accessibility_mode == enabled)
+        return;
+    s_page_accessibility_mode = enabled;
+    webkit_engine_accessibility_set_enabled(enabled);
+    if (enabled)
+        webkit_engine_accessibility_move(1, false);
+}
+
+static void handle_page_accessibility_input(uint32_t buttons)
+{
+    if (buttons & VPAD_BUTTON_B) {
+        set_page_accessibility_mode(false);
+        return;
+    }
+    if (buttons & VPAD_BUTTON_UP)
+        webkit_engine_accessibility_move(-1, false);
+    if (buttons & VPAD_BUTTON_DOWN)
+        webkit_engine_accessibility_move(1, false);
+    if (buttons & VPAD_BUTTON_LEFT)
+        webkit_engine_accessibility_move(-1, true);
+    if (buttons & VPAD_BUTTON_RIGHT)
+        webkit_engine_accessibility_move(1, true);
+    if (buttons & VPAD_BUTTON_A) {
+        if (webkit_engine_accessibility_is_text_control())
+            open_page_text_keyboard();
+        else
+            webkit_engine_accessibility_activate();
+    }
+}
+
 static void handle_input(VPADStatus* vpad)
 {
     uint32_t btn = vpad->trigger;
+    if (btn & VPAD_BUTTON_R)
+        set_page_accessibility_mode(!s_page_accessibility_mode);
+    if (s_page_accessibility_mode) {
+        handle_page_accessibility_input(btn);
+        return;
+    }
 
     if (btn & VPAD_BUTTON_UP)    ui_focus_move(0, -1);
     if (btn & VPAD_BUTTON_DOWN)  ui_focus_move(0, 1);
