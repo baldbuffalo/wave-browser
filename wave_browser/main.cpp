@@ -391,6 +391,55 @@ static void draw_tab(int idx, bool active)
     if (active) sdl_rect(tx, ty+TAB_H, TAB_W-2, 2, COL_TAB_ACTIVE);
 }
 
+
+static void draw_page_accessibility_overlay()
+{
+    float x = 0, y = 0, width = 0, height = 0;
+    if (webkit_engine_accessibility_get_focus_bounds(&x, &y, &width, &height)) {
+        int rx = static_cast<int>(x);
+        int ry = CONTENT_Y + static_cast<int>(y * CONTENT_H / TV_H);
+        int rw = static_cast<int>(width);
+        int rh = static_cast<int>(height * CONTENT_H / TV_H);
+        if (rx < 0) { rw += rx; rx = 0; }
+        if (ry < CONTENT_Y) { rh -= CONTENT_Y - ry; ry = CONTENT_Y; }
+        if (rx + rw > TV_W) rw = TV_W - rx;
+        const int panelTop = TV_H - 138;
+        if (ry + rh > panelTop) rh = panelTop - ry;
+        if (rw > 0 && rh > 0)
+            ui_focus_ring(s_renderer, rx, ry, rw, rh);
+    }
+
+    ui_rect(s_renderer, 0, TV_H - 138, TV_W, 138,
+            SDL_Color{0x12, 0x18, 0x28, 0xFF});
+
+    char role[64] = { };
+    char name[112] = { };
+    char description[112] = { };
+    char value[112] = { };
+    char state[112] = { };
+    char announcement[144] = { };
+
+    if (webkit_engine_accessibility_get_focus_summary(
+            role, sizeof(role), name, sizeof(name))) {
+        ui_text(s_renderer, s_font_sm, role[0] ? role : "Page element",
+                14, TV_H - 117, COL_GREEN, 0);
+        ui_text(s_renderer, s_font_sm, name[0] ? name : "Unnamed element",
+                14, TV_H - 96, COL_WHITE, 0);
+    } else {
+        ui_text(s_renderer, s_font_sm,
+                "Waiting for the webpage accessibility tree...",
+                14, TV_H - 96, COL_WHITE, 0);
+    }
+    if (webkit_engine_accessibility_get_focus_description(description, sizeof(description)))
+        ui_text(s_renderer, s_font_sm, description, 14, TV_H - 75, COL_WHITE_DIM, 0);
+    if (webkit_engine_accessibility_get_focus_value(value, sizeof(value)))
+        ui_text(s_renderer, s_font_sm, value, 14, TV_H - 54, COL_WHITE, 0);
+    if (webkit_engine_accessibility_get_focus_state(state, sizeof(state)))
+        ui_text(s_renderer, s_font_sm, state, 14, TV_H - 33, COL_WHITE_DIM, 0);
+    if (webkit_engine_accessibility_get_announcement(announcement, sizeof(announcement)))
+        ui_text(s_renderer, s_font_sm, announcement, 14, TV_H - 12, COL_GREEN, 0);
+}
+
 static void draw_browser_ui()
 {
     ui_focus_begin_frame();
@@ -451,13 +500,18 @@ static void draw_browser_ui()
         sdl_text(s_font_xl, "New Tab", TV_W/2, CONTENT_Y+CONTENT_H/2+24, COL_GRAY, 1);
     }
 
-    const char* hint = g_settings.improved_multitasking
-        ? "\xe2\x96\xb2\xe2\x96\xbc: rows  \xe2\x97\x84\xe2\x96\xba: move  A: select  B: back  X: new tab  A: close focused X  SELECT: tab view"
-        : "\xe2\x96\xb2\xe2\x96\xbc: rows  \xe2\x97\x84\xe2\x96\xba: move  A: select  B: back  X: new tab  A: close focused X";
-    sdl_text(s_font_sm, hint, TV_W/2, TV_H-8, COL_GRAY, 1);
+    if (s_page_accessibility_mode) {
+        draw_page_accessibility_overlay();
+    } else {
+        const char* hint = g_settings.improved_multitasking
+            ? "UP/DOWN: rows  LEFT/RIGHT: move  A: select  B: back  X: new tab  SELECT: tab view  R: page accessibility"
+            : "UP/DOWN: rows  LEFT/RIGHT: move  A: select  B: back  X: new tab  R: page accessibility";
+        sdl_text(s_font_sm, hint, TV_W/2, TV_H-8, COL_GRAY, 1);
+    }
 
     ui_focus_end_frame();
-    ui_focus_draw_current(s_renderer);
+    if (!s_page_accessibility_mode)
+        ui_focus_draw_current(s_renderer);
     SDL_RenderPresent(s_renderer);
 }
 
