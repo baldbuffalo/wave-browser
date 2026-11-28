@@ -700,8 +700,6 @@ static void draw_browser_ui()
         char value[160] = {};
         char states[160] = {};
         char announcement[192] = {};
-        char braille_label[160] = {};
-        char braille_role[160] = {};
         char language[96] = {};
         char link_url[192] = {};
         char shortcuts[96] = {};
@@ -736,10 +734,6 @@ static void draw_browser_ui()
             ui_text(s_renderer, s_font_sm, selected_line, 14, TV_H - 12, COL_WHITE_DIM, 0);
         }
 
-        if (!webkit_engine_accessibility_get_focus_braille_label(braille_label, sizeof(braille_label)))
-            snprintf(braille_label, sizeof(braille_label), "(not supplied)");
-        if (!webkit_engine_accessibility_get_focus_braille_role_description(braille_role, sizeof(braille_role)))
-            snprintf(braille_role, sizeof(braille_role), "(default role)");
         if (!webkit_engine_accessibility_get_focus_language(language, sizeof(language)))
             snprintf(language, sizeof(language), "(not specified)");
         if (!webkit_engine_accessibility_get_focus_link_url(link_url, sizeof(link_url)))
@@ -747,16 +741,12 @@ static void draw_browser_ui()
         if (!webkit_engine_accessibility_get_focus_key_shortcuts(shortcuts, sizeof(shortcuts)))
             snprintf(shortcuts, sizeof(shortcuts), "(none)");
         char metadata_line[224] = {};
-        snprintf(metadata_line, sizeof(metadata_line), "Braille label: %.140s", braille_label);
-        ui_text(s_renderer, s_font_sm, metadata_line, 650, TV_H - 166, COL_GREEN, 0);
-        snprintf(metadata_line, sizeof(metadata_line), "Braille role: %.140s", braille_role);
-        ui_text(s_renderer, s_font_sm, metadata_line, 650, TV_H - 144, COL_WHITE, 0);
         snprintf(metadata_line, sizeof(metadata_line), "Language: %.140s", language);
-        ui_text(s_renderer, s_font_sm, metadata_line, 650, TV_H - 122, COL_WHITE_DIM, 0);
+        ui_text(s_renderer, s_font_sm, metadata_line, 650, TV_H - 166, COL_WHITE_DIM, 0);
         snprintf(metadata_line, sizeof(metadata_line), "Link target: %.140s", link_url);
-        ui_text(s_renderer, s_font_sm, metadata_line, 650, TV_H - 100, COL_WHITE, 0);
+        ui_text(s_renderer, s_font_sm, metadata_line, 650, TV_H - 144, COL_WHITE, 0);
         snprintf(metadata_line, sizeof(metadata_line), "Keyboard shortcuts: %.140s", shortcuts);
-        ui_text(s_renderer, s_font_sm, metadata_line, 650, TV_H - 78, COL_WHITE_DIM, 0);
+        ui_text(s_renderer, s_font_sm, metadata_line, 650, TV_H - 122, COL_WHITE_DIM, 0);
         char mode_line[96] = {};
         snprintf(mode_line, sizeof(mode_line), "Browse mode: %s  |  L/R or +/-: change category",
                  accessibility_navigation_type_name());
