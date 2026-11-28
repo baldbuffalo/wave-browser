@@ -61,6 +61,15 @@ bool webkit_engine_accessibility_get_focus_bounds(float* x, float* y, float* wid
 bool webkit_engine_accessibility_get_focus_summary(char* role, size_t role_capacity,
                                                      char* name, size_t name_capacity);
 bool webkit_engine_accessibility_get_announcement(char* output, size_t capacity);
+
+bool webkit_engine_popup_is_open(void);
+unsigned int webkit_engine_popup_item_count(void);
+int webkit_engine_popup_selected_item(void);
+bool webkit_engine_popup_get_item(unsigned int index, char* text, size_t capacity,
+                                  bool* enabled, bool* separator, bool* label);
+void webkit_engine_popup_move(int direction);
+void webkit_engine_popup_accept(void);
+void webkit_engine_popup_cancel(void);
 bool webkit_engine_accessibility_get_focus_description(char* output, size_t capacity);
 bool webkit_engine_accessibility_get_focus_value(char* output, size_t capacity);
 bool webkit_engine_accessibility_get_focus_state(char* output, size_t capacity);

@@ -22,7 +22,8 @@ This tracker covers both repositories. A feature is not complete merely because 
 | Text entry in focused form controls and editable web areas | Initial implementation | Uses the Wii U on-screen keyboard and forwards UTF-8 code points to WebKit for text controls and contenteditable/editable web areas. |
 | Dynamic focus and live-region updates | Initial implementation | Uses WKC focus callbacks displays text from non-Cocoa WebCore `LiveRegionChanged` notifications, and refreshes the focused object's value/state details; timing and page-level behaviour still need testing. |
 | Links, buttons, headings, landmarks and form controls | Partial | Semantic browse navigation and press actions are connected; control-specific interactions still need work. |
-| Selects, menus, file pickers, complex widgets and editable rich text | Not complete | The current popup/dropdown and file chooser clients do not yet provide accessible UI. |
+| Native HTML select menus | Initial implementation | Renders actual WKC PopupMenuClient options and supports GamePad/Wii Remote movement, disabled/separator handling, selection and cancellation. Hardware testing remains. |
+| Other menus, file pickers, complex widgets and advanced rich text | Not complete | Context menus, file chooser dialogs and complex widget-specific interaction still need real UI integrations. |
 | Browser chrome accessibility | Initial implementation | GamePad focus remains visible and now displays the focused toolbar/tab control name; Back, Forward and Reload can be activated. Settings and dialog controls still need accessible focus/name/state handling. |
 | Independent page and focus state per tab | Not complete | Wave currently owns one shared WKCWebView, not one page/view per tab. |
 | Accessibility regression tests and Wii U hardware verification | Not complete | A successful compile is not proof of accessible runtime behaviour. |

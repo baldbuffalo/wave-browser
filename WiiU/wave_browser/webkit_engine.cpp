@@ -24,6 +24,7 @@ extern "C" {
 #include <wkc/helpers/ContextMenuClientIf.h>
 #include <wkc/helpers/DragClientIf.h>
 #include <wkc/helpers/DropDownListClientIf.h>
+#include <wkc/helpers/WKCPopupMenuClient.h>
 #include <wkc/helpers/WKCString.h>
 
 #include <stdlib.h>
@@ -61,6 +62,8 @@ static bool s_accessibility_enabled = false;
 static WKC::AccessibilityObject s_accessibility_focus;
 static char s_accessibility_announcement[256] = {};
 static unsigned s_accessibility_announcement_frames = 0;
+static WKC::PopupMenuClient* s_popup_menu_client = nullptr;
+static int s_popup_selected_index = -1;
 static void webkit_engine_report_page_title()
 {
     if (!s_webview || !s_title_callback) return;
@@ -328,9 +331,41 @@ public:
 
 class WaveDropDownListClient final : public WKC::DropDownListClientIf {
 public:
-    void show(const WKCRect&, WKC::FrameView*, int, WKC::PopupMenuClient *) override { }
-    void hide(WKC::PopupMenuClient *) override { }
-    void updateFromElement(WKC::PopupMenuClient *) override { }
+    void show(const WKCRect&, WKC::FrameView*, int selected, WKC::PopupMenuClient* client) override
+    {
+        if (!client)
+            return;
+        s_popup_menu_client = client;
+        const int count = client->listSize();
+        s_popup_selected_index = selected;
+        if (s_popup_selected_index < 0 || s_popup_selected_index >= count)
+            s_popup_selected_index = client->selectedIndex();
+        if (s_popup_selected_index < 0 || s_popup_selected_index >= count)
+            s_popup_selected_index = 0;
+        s_dirty = true;
+    }
+
+    void hide(WKC::PopupMenuClient* client) override
+    {
+        if (client && s_popup_menu_client == client) {
+            s_popup_menu_client = nullptr;
+            s_popup_selected_index = -1;
+            s_dirty = true;
+        }
+    }
+
+    void updateFromElement(WKC::PopupMenuClient* client) override
+    {
+        if (!client || s_popup_menu_client != client)
+            return;
+        const int count = client->listSize();
+        const int selected = client->selectedIndex();
+        if (selected >= 0 && selected < count)
+            s_popup_selected_index = selected;
+        else if (s_popup_selected_index >= count)
+            s_popup_selected_index = count > 0 ? count - 1 : -1;
+        s_dirty = true;
+    }
 };
 
 
@@ -1516,6 +1551,7 @@ void webkit_engine_navigate(const char* url)
     s_accessibility_focus = WKC::AccessibilityObject();
     s_accessibility_announcement[0] = '\0';
     s_accessibility_announcement_frames = 0;
+    webkit_engine_popup_cancel();
     strncpy(s_url,url,sizeof(s_url)-1);
     s_last_reported_title[0] = '\0';
     if (s_available && s_webview) {
@@ -1726,6 +1762,7 @@ bool webkit_engine_available(void){ return s_available; }
 
 void webkit_engine_shutdown(void)
 {
+    webkit_engine_popup_cancel();
     if(s_texture){SDL_DestroyTexture(s_texture);s_texture=nullptr;}
     if (s_webview) {
         WKC::WKCWebView::deleteWKCWebView(s_webview);
@@ -2093,4 +2130,105 @@ bool webkit_engine_accessibility_get_announcement(char* output, size_t capacity)
     memcpy(output, s_accessibility_announcement, length);
     output[length] = '\0';
     return true;
+}
+
+bool webkit_engine_popup_is_open(void)
+{
+    return s_popup_menu_client && s_popup_menu_client->listSize() > 0;
+}
+
+unsigned int webkit_engine_popup_item_count(void)
+{
+    if (!webkit_engine_popup_is_open())
+        return 0;
+    return static_cast<unsigned int>(s_popup_menu_client->listSize());
+}
+
+int webkit_engine_popup_selected_item(void)
+{
+    return webkit_engine_popup_is_open() ? s_popup_selected_index : -1;
+}
+
+bool webkit_engine_popup_get_item(unsigned int index, char* text, size_t capacity,
+                                  bool* enabled, bool* separator, bool* label)
+{
+    if (!webkit_engine_popup_is_open() || index >= webkit_engine_popup_item_count())
+        return false;
+
+    if (enabled)
+        *enabled = s_popup_menu_client->itemIsEnabledRespectingGroup(index);
+    if (separator)
+        *separator = s_popup_menu_client->itemIsSeparator(index);
+    if (label)
+        *label = s_popup_menu_client->itemIsLabel(index);
+
+    WKC::String item = s_popup_menu_client->itemText(index);
+    if (text && capacity)
+        copyAccessibilityString(item, text, capacity);
+    return true;
+}
+
+void webkit_engine_popup_move(int direction)
+{
+    if (!webkit_engine_popup_is_open() || !direction)
+        return;
+
+    const int count = s_popup_menu_client->listSize();
+    if (count <= 0)
+        return;
+
+    int candidate = s_popup_selected_index;
+    if (candidate < 0 || candidate >= count)
+        candidate = direction > 0 ? -1 : count;
+
+    for (int visited = 0; visited < count; ++visited) {
+        candidate += direction > 0 ? 1 : -1;
+        if (candidate < 0)
+            candidate = count - 1;
+        else if (candidate >= count)
+            candidate = 0;
+
+        if (s_popup_menu_client->itemIsEnabledRespectingGroup(candidate) &&
+            !s_popup_menu_client->itemIsSeparator(candidate) &&
+            !s_popup_menu_client->itemIsLabel(candidate)) {
+            s_popup_selected_index = candidate;
+            s_dirty = true;
+            return;
+        }
+    }
+}
+
+void webkit_engine_popup_accept(void)
+{
+    if (!webkit_engine_popup_is_open())
+        return;
+
+    const int selected = s_popup_selected_index;
+    const int count = s_popup_menu_client->listSize();
+    if (selected < 0 || selected >= count ||
+        !s_popup_menu_client->itemIsEnabledRespectingGroup(selected) ||
+        s_popup_menu_client->itemIsSeparator(selected) ||
+        s_popup_menu_client->itemIsLabel(selected))
+        return;
+
+    WKC::PopupMenuClient* client = s_popup_menu_client;
+    client->valueChanged(static_cast<unsigned>(selected), true);
+    if (s_popup_menu_client == client) {
+        client->popupDidHide();
+        s_popup_menu_client = nullptr;
+        s_popup_selected_index = -1;
+    }
+    s_dirty = true;
+}
+
+void webkit_engine_popup_cancel(void)
+{
+    if (!webkit_engine_popup_is_open())
+        return;
+
+    WKC::PopupMenuClient* client = s_popup_menu_client;
+    s_popup_menu_client = nullptr;
+    s_popup_selected_index = -1;
+    client->popupDidHide();
+    s_dirty = true;
 }

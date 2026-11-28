@@ -446,6 +446,63 @@ static void draw_pro_hand_pointer()
     }
 }
 
+static void draw_webkit_dropdown_popup()
+{
+    if (!webkit_engine_popup_is_open())
+        return;
+
+    const unsigned count = webkit_engine_popup_item_count();
+    const int selected = webkit_engine_popup_selected_item();
+    const int visibleCount = count > 10 ? 10 : static_cast<int>(count);
+    if (visibleCount <= 0)
+        return;
+
+    int first = selected - visibleCount / 2;
+    if (first < 0) first = 0;
+    if (first + visibleCount > static_cast<int>(count))
+        first = static_cast<int>(count) - visibleCount;
+
+    const int rowHeight = 32;
+    const int panelWidth = 660;
+    const int panelHeight = visibleCount * rowHeight + 54;
+    const int panelX = (TV_W - panelWidth) / 2;
+    const int panelY = (TV_H - panelHeight) / 2;
+
+    ui_dim_overlay(s_renderer);
+    ui_rect(s_renderer, panelX, panelY, panelWidth, panelHeight, SDL_Color{0x18, 0x20, 0x30, 0xFF});
+    ui_outline(s_renderer, panelX, panelY, panelWidth, panelHeight, COL_FOCUS_RING, 2);
+    ui_text(s_renderer, s_font_md, "Choose an option", panelX + 18, panelY + 28, COL_WHITE, 0);
+
+    for (int row = 0; row < visibleCount; ++row) {
+        const unsigned index = static_cast<unsigned>(first + row);
+        char text[256] = {};
+        bool enabled = false;
+        bool separator = false;
+        bool label = false;
+        if (!webkit_engine_popup_get_item(index, text, sizeof(text), &enabled, &separator, &label))
+            continue;
+
+        const int rowY = panelY + 42 + row * rowHeight;
+        if (separator) {
+            sdl_rect(panelX + 14, rowY + rowHeight / 2, panelWidth - 28, 1, COL_TOOLBAR_LINE);
+            continue;
+        }
+
+        const bool active = static_cast<int>(index) == selected;
+        if (active)
+            ui_rect(s_renderer, panelX + 8, rowY, panelWidth - 16, rowHeight, SDL_Color{0x2A, 0x55, 0x85, 0xFF});
+        if (!enabled || label)
+            ui_text(s_renderer, s_font_sm, text, panelX + 20, rowY + 23, COL_WHITE_DIM, 0);
+        else
+            ui_text(s_renderer, s_font_sm, text, panelX + 20, rowY + 23, COL_WHITE, 0);
+        if (active)
+            ui_focus_ring(s_renderer, panelX + 8, rowY, panelWidth - 16, rowHeight);
+    }
+
+    ui_text(s_renderer, s_font_sm, "UP/DOWN: move    A: choose    B: cancel",
+            panelX + panelWidth / 2, panelY + panelHeight - 8, COL_WHITE_DIM, 1);
+}
+
 static void draw_browser_ui()
 {
     sdl_rect(0, 0, TV_W, TV_H,      COL_CONTENT_BG);
@@ -569,6 +626,7 @@ static void draw_browser_ui()
                 TV_W - 14, TV_H - 5, COL_WHITE_DIM, 2);
     }
 
+    draw_webkit_dropdown_popup();
     draw_pro_hand_pointer();
     SDL_RenderPresent(s_renderer);
 }
@@ -1424,6 +1482,14 @@ static void set_page_accessibility_mode(bool enabled)
 
 static void handle_page_accessibility_input(uint32_t buttons)
 {
+    if (webkit_engine_popup_is_open()) {
+        if (buttons & VPAD_BUTTON_UP) webkit_engine_popup_move(-1);
+        if (buttons & VPAD_BUTTON_DOWN) webkit_engine_popup_move(1);
+        if (buttons & VPAD_BUTTON_A) webkit_engine_popup_accept();
+        if (buttons & VPAD_BUTTON_B) webkit_engine_popup_cancel();
+        return;
+    }
+
     if (buttons & VPAD_BUTTON_B) {
         set_page_accessibility_mode(false);
         return;
@@ -1451,6 +1517,14 @@ static void handle_wii_remote_input(KPADStatus* kp)
 {
     if (!kp) return;
     uint32_t btn = kp->trigger;
+
+    if (webkit_engine_popup_is_open()) {
+        if (btn & WPAD_BUTTON_UP) webkit_engine_popup_move(-1);
+        if (btn & WPAD_BUTTON_DOWN) webkit_engine_popup_move(1);
+        if (btn & WPAD_BUTTON_A) webkit_engine_popup_accept();
+        if (btn & WPAD_BUTTON_B) webkit_engine_popup_cancel();
+        return;
+    }
 
     if (s_page_accessibility_mode) {
         uint32_t accessibilityButtons = 0;
@@ -1575,6 +1649,14 @@ static void handle_wii_remote_input(KPADStatus* kp)
 static void handle_input(VPADStatus* vpad)
 {
     uint32_t btn = vpad->trigger;
+
+    if (webkit_engine_popup_is_open()) {
+        if (btn & VPAD_BUTTON_UP) webkit_engine_popup_move(-1);
+        if (btn & VPAD_BUTTON_DOWN) webkit_engine_popup_move(1);
+        if (btn & VPAD_BUTTON_A) webkit_engine_popup_accept();
+        if (btn & VPAD_BUTTON_B) webkit_engine_popup_cancel();
+        return;
+    }
 
     // Complete page clicks on touch-up. Coordinates are transformed back from
     // the displayed content rectangle to the WebKit viewport dimensions.
