@@ -502,6 +502,25 @@ static void draw_browser_ui()
         sdl_text(s_font_xl, "New Tab", TV_W/2, CONTENT_Y+CONTENT_H/2+24, COL_GRAY, 1);
     }
 
+    char focus_label[192] = {};
+    if (s_focus_row == 0) {
+        static const char* toolbar_names[] = {
+            "Back button", "Forward button", "Reload button",
+            "Address and search field", "Settings button"
+        };
+        if (s_focus_col == 3 && s_tabs[s_active_tab].url[0])
+            snprintf(focus_label, sizeof(focus_label), "Address and search field: %s", s_tabs[s_active_tab].url);
+        else
+            snprintf(focus_label, sizeof(focus_label), "%s", toolbar_names[s_focus_col]);
+    } else if (s_focus_col < s_tab_count) {
+        snprintf(focus_label, sizeof(focus_label), "Tab %d of %d: %s",
+                 s_focus_col + 1, s_tab_count,
+                 s_tabs[s_focus_col].title[0] ? s_tabs[s_focus_col].title : "New Tab");
+    } else {
+        snprintf(focus_label, sizeof(focus_label), "New tab button");
+    }
+    ui_text(s_renderer, s_font_sm, focus_label, TV_W/2, TV_H-26, COL_WHITE_DIM, 1);
+
     const char* hint = s_page_accessibility_mode
         ? "ACCESSIBILITY: UP/DOWN browse elements  LEFT/RIGHT browse headings  A: activate  B/R: exit"
         : (g_settings.improved_multitasking
@@ -1377,9 +1396,9 @@ static void focus_activate()
 {
     if (s_focus_row==0) {
         switch(s_focus_col) {
-            case 0: break;
-            case 1: break;
-            case 2: break;
+            case 0: webkit_engine_go_back(); break;
+            case 1: webkit_engine_go_forward(); break;
+            case 2: webkit_engine_reload(); break;
             case 3: open_url_keyboard(); break;
             case 4: s_in_settings = true; settings_open(); break;
         }

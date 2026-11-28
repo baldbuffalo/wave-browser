@@ -1537,6 +1537,33 @@ void webkit_engine_navigate(const char* url)
     }
 }
 
+
+bool webkit_engine_can_go_back(void)
+{
+    return s_available && s_webview && s_webview->canGoBack();
+}
+
+bool webkit_engine_can_go_forward(void)
+{
+    return s_available && s_webview && s_webview->canGoForward();
+}
+
+bool webkit_engine_go_back(void)
+{
+    return webkit_engine_can_go_back() && s_webview->goBack();
+}
+
+bool webkit_engine_go_forward(void)
+{
+    return webkit_engine_can_go_forward() && s_webview->goForward();
+}
+
+void webkit_engine_reload(void)
+{
+    if (s_available && s_webview)
+        s_webview->reload();
+}
+
 void webkit_engine_tick(void)
 {
     if (s_accessibility_announcement_frames && !--s_accessibility_announcement_frames) {

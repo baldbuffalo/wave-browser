@@ -22,6 +22,11 @@ void webkit_engine_set_renderer(SDL_Renderer* ren);
 typedef void (*WebKitEngineTitleCallback)(const char* utf8_title);
 void webkit_engine_set_title_callback(WebKitEngineTitleCallback callback);
 void webkit_engine_navigate(const char* url);
+bool webkit_engine_can_go_back(void);
+bool webkit_engine_can_go_forward(void);
+bool webkit_engine_go_back(void);
+bool webkit_engine_go_forward(void);
+void webkit_engine_reload(void);
 
 // Per-frame tick (timers, JS, layout). Call every frame.
 void webkit_engine_tick(void);
