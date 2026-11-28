@@ -559,6 +559,106 @@ static void open_url_keyboard()
     }
 }
 
+static bool utf16_to_utf8(const char16_t* input, char* output, size_t capacity)
+{
+    if (!input || !output || !capacity)
+        return false;
+    size_t used = 0;
+    output[0] = '\0';
+
+    for (size_t i = 0; input[i]; ++i) {
+        unsigned int codepoint = static_cast<unsigned int>(input[i]);
+        if (codepoint >= 0xD800 && codepoint <= 0xDBFF) {
+            const unsigned int low = static_cast<unsigned int>(input[i + 1]);
+            if (low >= 0xDC00 && low <= 0xDFFF) {
+                codepoint = 0x10000 + ((codepoint - 0xD800) << 10) + (low - 0xDC00);
+                ++i;
+            } else {
+                codepoint = 0xFFFD;
+            }
+        } else if (codepoint >= 0xDC00 && codepoint <= 0xDFFF) {
+            codepoint = 0xFFFD;
+        }
+
+        char encoded[4];
+        size_t count = 0;
+        if (codepoint <= 0x7F) {
+            encoded[count++] = static_cast<char>(codepoint);
+        } else if (codepoint <= 0x7FF) {
+            encoded[count++] = static_cast<char>(0xC0 | (codepoint >> 6));
+            encoded[count++] = static_cast<char>(0x80 | (codepoint & 0x3F));
+        } else if (codepoint <= 0xFFFF) {
+            encoded[count++] = static_cast<char>(0xE0 | (codepoint >> 12));
+            encoded[count++] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F));
+            encoded[count++] = static_cast<char>(0x80 | (codepoint & 0x3F));
+        } else {
+            encoded[count++] = static_cast<char>(0xF0 | (codepoint >> 18));
+            encoded[count++] = static_cast<char>(0x80 | ((codepoint >> 12) & 0x3F));
+            encoded[count++] = static_cast<char>(0x80 | ((codepoint >> 6) & 0x3F));
+            encoded[count++] = static_cast<char>(0x80 | (codepoint & 0x3F));
+        }
+        if (used + count >= capacity)
+            break;
+        memcpy(output + used, encoded, count);
+        used += count;
+    }
+    output[used] = '\0';
+    return used > 0;
+}
+
+static void open_page_text_keyboard()
+{
+    void* workMem = MEMAllocFromDefaultHeapEx(SWKBD_WORK_SIZE, 0x1000);
+    if (!workMem)
+        return;
+
+    nn::swkbd::CreateArg createArg = { };
+    createArg.workMemory = workMem;
+    createArg.regionType = nn::swkbd::RegionType::Europe;
+    if (!nn::swkbd::Create(createArg)) {
+        MEMFreeToDefaultHeap(workMem);
+        return;
+    }
+
+    nn::swkbd::AppearArg appearArg = { };
+    if (!nn::swkbd::AppearInputForm(appearArg)) {
+        nn::swkbd::Destroy();
+        MEMFreeToDefaultHeap(workMem);
+        return;
+    }
+
+    char utf8[512] = { };
+    bool done = false;
+    while (!done) {
+        VPADStatus status;
+        VPADReadError error;
+        VPADRead(VPAD_CHAN_0, &status, 1, &error);
+        nn::swkbd::ControllerInfo controller = { };
+        controller.vpad = &status;
+        nn::swkbd::Calc(controller);
+        bool isFirst = false;
+        if (nn::swkbd::IsDecideOkButton(&isFirst)) {
+            utf16_to_utf8(nn::swkbd::GetInputFormString(), utf8, sizeof(utf8));
+            done = true;
+        } else if (nn::swkbd::IsDecideCancelButton(&isFirst)) {
+            done = true;
+        }
+        if (!done) {
+            nn::swkbd::DrawTV();
+            nn::swkbd::DrawDRC();
+            SDL_RenderPresent(s_renderer);
+        }
+        usleep(16000);
+    }
+
+    nn::swkbd::DisappearInputForm();
+    nn::swkbd::Destroy();
+    MEMFreeToDefaultHeap(workMem);
+
+    if (utf8[0])
+        webkit_engine_input_text(utf8);
+}
+
 // ─── Network helpers ──────────────────────────────────────────────────────────
 
 typedef struct { char* data; size_t size; } Buffer;
