@@ -1,0 +1,34 @@
+# Wave Browser accessibility implementation status
+
+This tracker covers both repositories. A feature is not complete merely because a corresponding WebCore API exists; it must be connected to Wave Browser, exercised in a Wii U build, and verified on-device.
+
+## Engine: `baldbuffalo/webkit-wiiu`
+
+| Area | Status | Notes |
+| --- | --- | --- |
+| WebCore accessibility tree and retained WKC object handles | Partial | The WKC bridge exposes the tree and a growing set of object semantics. |
+| Accessible names, descriptions, roles, values, ARIA relations and states | Partial | The API surface still needs a full audit of relevant AXCoreObject capabilities. Secure field contents must remain redacted. |
+| Focus, selection, activation and scrolling APIs | Partial | WKC methods exist; embedder behaviour and event lifecycle still need verification. |
+| Dynamic accessibility notifications | Partial | Live-region announcements and focus callbacks exist, but end-to-end delivery is not fully verified. |
+| Browser-engine accessibility regression tests | Not complete | Add automated coverage for real documents and dynamic changes. |
+
+## Browser: `baldbuffalo/wave-browser`
+
+| Area | Status | Notes |
+| --- | --- | --- |
+| GamePad webpage browse mode | Initial implementation | R toggles browse mode; UP/DOWN moves between semantic elements; LEFT/RIGHT moves between headings; A activates or opens text entry; B exits. |
+| Visible webpage focus indicator | Initial implementation | Draws a focus ring using the real WebCore accessibility object's viewport bounds. |
+| Accessible role and name feedback | Initial implementation | Displays the focused object's role description and accessible name. |
+| Text entry in focused form controls | Initial implementation | Uses the Wii U on-screen keyboard and forwards UTF-8 code points to WebKit. |
+| Dynamic focus synchronisation | Initial implementation | Uses WKC focus callbacks; live-region announcements still need a user-facing presentation and testing. |
+| Links, buttons, headings, landmarks and form controls | Partial | Semantic browse navigation and press actions are connected; control-specific interactions still need work. |
+| Selects, menus, file pickers, complex widgets and editable rich text | Not complete | The current popup/dropdown and file chooser clients do not yet provide accessible UI. |
+| Browser chrome accessibility | Partial | Existing GamePad focus navigation remains separate from complete accessible names/roles for toolbar, tabs, settings and dialogs. |
+| Independent page and focus state per tab | Not complete | Wave currently owns one shared WKCWebView, not one page/view per tab. |
+| Accessibility regression tests and Wii U hardware verification | Not complete | A successful compile is not proof of accessible runtime behaviour. |
+
+## Scope notes
+
+- Braille translation and braille-display drivers are not browser-engine requirements. The browser's responsibility is to expose accurate accessible content and interaction semantics.
+- Do not remove Wii U platform compatibility headers simply because they live under a directory named `stubs`; inspect each candidate and its build use first.
+- Do not mark a row complete until the implementation is connected, built without unresolved errors or warnings, and verified with real webpages.

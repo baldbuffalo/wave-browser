@@ -57,6 +57,8 @@ static WKC::WKCWebView* s_webview = nullptr;
 static bool s_webkit_initialized = false;
 static WebKitEngineTitleCallback s_title_callback = nullptr;
 static char s_last_reported_title[256] = {};
+static bool s_accessibility_enabled = false;
+static WKC::AccessibilityObject s_accessibility_focus;
 static void webkit_engine_report_page_title()
 {
     if (!s_webview || !s_title_callback) return;
@@ -122,7 +124,14 @@ public:
     void unfocus() override { }
     bool canTakeFocus(WKC::WKCFocusDirection) override { return false; }
     void takeFocus(WKC::WKCFocusDirection) override { }
-    void focusedNodeChanged(WKC::Node*) override { }
+    void focusedNodeChanged(WKC::Node*) override
+    {
+        if (!s_accessibility_enabled || !s_webview) return;
+        auto focused = s_webview->accessibilityFocusedObject();
+        if (focused.isValid())
+            s_accessibility_focus = focused;
+        s_dirty = true;
+    }
     WKC::Page* createWindow(WKC::Frame*, const WKC::FrameLoadRequest&, const WKC::WindowFeatures&) override { return {}; }
     void show() override { }
     bool canRunModal() override { return false; }
@@ -165,8 +174,22 @@ public:
     void runOpenPanel(WKC::Frame*, WKC::FileChooser*) override { }
     void enumerateChosenDirectory(WKC::FileChooser*) override { }
     void formStateDidChange(const WKC::Node*) override { }
-    void elementDidFocus(const WKC::Node*) override { }
-    void elementDidBlur(const WKC::Node*) override { }
+    void elementDidFocus(const WKC::Node*) override
+    {
+        if (!s_accessibility_enabled || !s_webview) return;
+        auto focused = s_webview->accessibilityFocusedObject();
+        if (focused.isValid())
+            s_accessibility_focus = focused;
+        s_dirty = true;
+    }
+    void elementDidBlur(const WKC::Node*) override
+    {
+        if (!s_accessibility_enabled || !s_webview) return;
+        auto focused = s_webview->accessibilityFocusedObject();
+        if (focused.isValid())
+            s_accessibility_focus = focused;
+        s_dirty = true;
+    }
     WKC::HTMLParserQuirks* createHTMLParserQuirks() override { return {}; }
     void setCursor(WKC::PlatformCursorHandle) override { }
     void dispatchViewportDataDidChange(const WKC::ViewportArguments&) override { }
@@ -1465,6 +1488,7 @@ void webkit_engine_set_title_callback(WebKitEngineTitleCallback callback)
 void webkit_engine_navigate(const char* url)
 {
     if(!url) return;
+    s_accessibility_focus = WKC::AccessibilityObject();
     strncpy(s_url,url,sizeof(s_url)-1);
     s_last_reported_title[0] = '\0';
     if (s_available && s_webview) {
@@ -1565,11 +1589,40 @@ void webkit_engine_draw(int cx,int cy,int cw,int ch)
     SDL_RenderCopy(s_renderer,s_texture,&src,&dst);
 }
 
-void webkit_engine_input_text(const char* u)
+void webkit_engine_input_text(const char* utf8)
 {
-    if (!s_available || !s_webview || !u) return;
-    for (const unsigned char* p = (const unsigned char*)u; *p; ++p)
-        s_webview->notifyKeyChar(*p);
+    if (!s_available || !s_webview || !utf8) return;
+
+    const auto* input = reinterpret_cast<const unsigned char*>(utf8);
+    while (*input) {
+        uint32_t codePoint = 0xFFFD;
+        size_t sequenceLength = 1;
+
+        if (*input < 0x80) {
+            codePoint = *input;
+        } else if ((*input & 0xE0) == 0xC0 && input[1] && (input[1] & 0xC0) == 0x80) {
+            codePoint = ((*input & 0x1F) << 6) | (input[1] & 0x3F);
+            sequenceLength = 2;
+            if (codePoint < 0x80) codePoint = 0xFFFD;
+        } else if ((*input & 0xF0) == 0xE0 && input[1] && input[2] &&
+                   (input[1] & 0xC0) == 0x80 && (input[2] & 0xC0) == 0x80) {
+            codePoint = ((*input & 0x0F) << 12) | ((input[1] & 0x3F) << 6) | (input[2] & 0x3F);
+            sequenceLength = 3;
+            if (codePoint < 0x800 || (codePoint >= 0xD800 && codePoint <= 0xDFFF))
+                codePoint = 0xFFFD;
+        } else if ((*input & 0xF8) == 0xF0 && input[1] && input[2] && input[3] &&
+                   (input[1] & 0xC0) == 0x80 && (input[2] & 0xC0) == 0x80 &&
+                   (input[3] & 0xC0) == 0x80) {
+            codePoint = ((*input & 0x07) << 18) | ((input[1] & 0x3F) << 12) |
+                        ((input[2] & 0x3F) << 6) | (input[3] & 0x3F);
+            sequenceLength = 4;
+            if (codePoint < 0x10000 || codePoint > 0x10FFFF)
+                codePoint = 0xFFFD;
+        }
+
+        s_webview->notifyKeyChar(codePoint);
+        input += sequenceLength;
+    }
 }
 // Keep the most recent page-space pointer location so wheel events carry
 // a real cursor position and a delta (the old implementation incorrectly
@@ -1645,4 +1698,189 @@ void webkit_engine_key_up(int keycode)
 {
     if (!s_available || !s_webview) return;
     s_webview->notifyKeyRelease((WKC::Key)keycode, WKC::EModifierNone);
+}
+
+namespace {
+static bool accessibilityObjectIsNavigable(const WKC::AccessibilityObject& object, bool headingsOnly)
+{
+    if (!object.isValid() || object.isIgnored() || object.isARIAHidden())
+        return false;
+    if (headingsOnly)
+        return object.isHeading();
+
+    return object.isHeading() || object.isLandmark() || object.isLink() || object.isImage() ||
+           object.isKeyboardFocusable() || object.isTextControl() || object.isButton() ||
+           object.isCheckbox() || object.isRadioButton() || object.isList() ||
+           object.isListItem() || object.isListBox() || object.isListBoxOption() ||
+           object.isMenu() || object.isMenuBar() || object.isMenuItem() ||
+           object.isProgressIndicator() || object.isSlider() || object.isSpinButton() ||
+           object.isSwitch() || object.isToggleButton() || object.isTabList() ||
+           object.isTabItem() || object.isRadioGroup() || object.isComboBox() ||
+           object.isDateTime() || object.isGrid() || object.isTree() ||
+           object.isTreeGrid() || object.isTreeItem() || object.isToolbar() ||
+           object.isMeter() || object.isPopUpButton() || object.isTable() ||
+           object.isTableRow() || object.isTableCell() || object.isOutput();
+}
+
+static WKC::AccessibilityObject accessibilityNextInTree(WKC::AccessibilityObject object)
+{
+    if (!object.isValid())
+        return { };
+    auto child = object.childAt(0);
+    if (child.isValid())
+        return child;
+    for (unsigned depth = 0; depth < 4096 && object.isValid(); ++depth) {
+        auto sibling = object.nextSibling();
+        if (sibling.isValid())
+            return sibling;
+        object = object.parent();
+    }
+    return { };
+}
+
+static WKC::AccessibilityObject accessibilityPreviousInTree(WKC::AccessibilityObject object)
+{
+    if (!object.isValid())
+        return { };
+    auto previous = object.previousSibling();
+    if (!previous.isValid())
+        return object.parent();
+    for (unsigned depth = 0; depth < 4096; ++depth) {
+        unsigned count = previous.childCount();
+        if (!count)
+            break;
+        auto lastChild = previous.childAt(count - 1);
+        if (!lastChild.isValid())
+            break;
+        previous = lastChild;
+    }
+    return previous;
+}
+
+static WKC::AccessibilityObject accessibilityLastDescendant(WKC::AccessibilityObject object)
+{
+    for (unsigned depth = 0; depth < 4096 && object.isValid(); ++depth) {
+        unsigned count = object.childCount();
+        if (!count)
+            break;
+        auto lastChild = object.childAt(count - 1);
+        if (!lastChild.isValid())
+            break;
+        object = lastChild;
+    }
+    return object;
+}
+
+static void focusAccessibilityObject(const WKC::AccessibilityObject& object)
+{
+    if (!object.isValid())
+        return;
+    object.setFocused(true);
+    object.scrollToMakeVisible();
+    s_accessibility_focus = object;
+    s_dirty = true;
+}
+
+static void copyAccessibilityString(const WKC::String& value, char* output, size_t capacity)
+{
+    if (!output || !capacity)
+        return;
+    output[0] = '\0';
+    WKC::CString& utf8 = value.utf8();
+    if (!utf8.data() || utf8.length() <= 0)
+        return;
+    size_t length = static_cast<size_t>(utf8.length());
+    if (length >= capacity)
+        length = capacity - 1;
+    memcpy(output, utf8.data(), length);
+    output[length] = '\0';
+}
+}
+
+void webkit_engine_accessibility_set_enabled(bool enabled)
+{
+    if (!s_webview)
+        return;
+    s_webview->setAccessibilityEnabled(enabled);
+    s_accessibility_enabled = enabled;
+    if (!enabled) {
+        if (s_accessibility_focus.isValid())
+            s_accessibility_focus.setFocused(false);
+        s_accessibility_focus = WKC::AccessibilityObject();
+        s_dirty = true;
+    }
+}
+
+bool webkit_engine_accessibility_move(int direction, bool headings_only)
+{
+    if (!s_available || !s_webview || !s_accessibility_enabled || !direction)
+        return false;
+    auto root = s_webview->accessibilityRootObject();
+    if (!root.isValid())
+        return false;
+
+    WKC::AccessibilityObject cursor = s_accessibility_focus;
+    bool includeCursor = false;
+    if (!cursor.isValid()) {
+        if (direction > 0)
+            cursor = root;
+        else {
+            cursor = accessibilityLastDescendant(root);
+            includeCursor = true;
+        }
+    }
+
+    for (unsigned visited = 0; visited < 16384; ++visited) {
+        auto candidate = includeCursor ? cursor :
+            (direction > 0 ? accessibilityNextInTree(cursor) : accessibilityPreviousInTree(cursor));
+        includeCursor = false;
+        if (!candidate.isValid())
+            return false;
+        cursor = candidate;
+        if (accessibilityObjectIsNavigable(candidate, headings_only)) {
+            focusAccessibilityObject(candidate);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool webkit_engine_accessibility_activate(void)
+{
+    if (!s_available || !s_webview || !s_accessibility_enabled || !s_accessibility_focus.isValid())
+        return false;
+    s_accessibility_focus.setFocused(true);
+    return s_accessibility_focus.press();
+}
+
+bool webkit_engine_accessibility_is_text_control(void)
+{
+    return s_accessibility_enabled && s_accessibility_focus.isValid() &&
+           s_accessibility_focus.isTextControl();
+}
+
+bool webkit_engine_accessibility_get_focus_bounds(float* x, float* y, float* width, float* height)
+{
+    if (!s_accessibility_enabled || !s_accessibility_focus.isValid() || !x || !y || !width || !height)
+        return false;
+    WKCFloatRect bounds = s_accessibility_focus.frame();
+    if (!isfinite(bounds.fPoint.fX) || !isfinite(bounds.fPoint.fY) ||
+        !isfinite(bounds.fSize.fWidth) || !isfinite(bounds.fSize.fHeight) ||
+        bounds.fSize.fWidth <= 0 || bounds.fSize.fHeight <= 0)
+        return false;
+    *x = bounds.fPoint.fX;
+    *y = bounds.fPoint.fY;
+    *width = bounds.fSize.fWidth;
+    *height = bounds.fSize.fHeight;
+    return true;
+}
+
+bool webkit_engine_accessibility_get_focus_summary(char* role, size_t role_capacity,
+                                                     char* name, size_t name_capacity)
+{
+    if (!s_accessibility_enabled || !s_accessibility_focus.isValid())
+        return false;
+    copyAccessibilityString(s_accessibility_focus.roleDescription(), role, role_capacity);
+    copyAccessibilityString(s_accessibility_focus.accessibleName(), name, name_capacity);
+    return true;
 }

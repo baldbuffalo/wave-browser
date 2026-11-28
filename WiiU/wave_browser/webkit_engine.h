@@ -4,6 +4,7 @@
 // Links against the full-engine libWebKitWKC.a downloaded by the WiiU CI workflow.
 
 #include <stdbool.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 #include <SDL.h>
@@ -44,6 +45,16 @@ void webkit_engine_mouse_move(int x, int y);
 // Synthetic key events (keyCode = standard browser keyCode value)
 void webkit_engine_key_down(int keycode);
 void webkit_engine_key_up(int keycode);
+
+// Webpage accessibility browse mode. Direction is -1 (previous) or +1 (next).
+// headings_only restricts navigation to heading objects.
+void webkit_engine_accessibility_set_enabled(bool enabled);
+bool webkit_engine_accessibility_move(int direction, bool headings_only);
+bool webkit_engine_accessibility_activate(void);
+bool webkit_engine_accessibility_is_text_control(void);
+bool webkit_engine_accessibility_get_focus_bounds(float* x, float* y, float* width, float* height);
+bool webkit_engine_accessibility_get_focus_summary(char* role, size_t role_capacity,
+                                                     char* name, size_t name_capacity);
 
 // True if WKC was successfully initialised and can render pages.
 bool webkit_engine_available(void);

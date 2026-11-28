@@ -218,6 +218,7 @@ static bool s_show_tab_switcher = false;
 
 static int s_focus_row = 0;
 static int s_focus_col = 3;
+static bool s_page_accessibility_mode = false;
 static int s_stick_held   = 0;  // GamePad left stick repeat
 static int s_wii_stick_held = 0;  // Nunchuk stick repeat
 
@@ -501,10 +502,38 @@ static void draw_browser_ui()
         sdl_text(s_font_xl, "New Tab", TV_W/2, CONTENT_Y+CONTENT_H/2+24, COL_GRAY, 1);
     }
 
-    const char* hint = g_settings.improved_multitasking
-        ? "\xe2\x96\xb2\xe2\x96\xbc: rows  \xe2\x97\x84\xe2\x96\xba: move  A: select  B: back  X: new tab  Y: close tab  SELECT: tab view"
-        : "\xe2\x96\xb2\xe2\x96\xbc: rows  \xe2\x97\x84\xe2\x96\xba: move  A: select  B: back  X: new tab  Y: close tab";
+    const char* hint = s_page_accessibility_mode
+        ? "ACCESSIBILITY: UP/DOWN browse elements  LEFT/RIGHT browse headings  A: activate  B/R: exit"
+        : (g_settings.improved_multitasking
+            ? "UP/DOWN: rows  LEFT/RIGHT: move  A: select  B: back  X: new tab  Y: close tab  SELECT: tab view"
+            : "UP/DOWN: rows  LEFT/RIGHT: move  A: select  B: back  X: new tab  Y: close tab");
     sdl_text(s_font_sm, hint, TV_W/2, TV_H-8, COL_GRAY, 1);
+
+    if (s_page_accessibility_mode) {
+        float x = 0, y = 0, width = 0, height = 0;
+        if (webkit_engine_accessibility_get_focus_bounds(&x, &y, &width, &height)) {
+            int rx = static_cast<int>(x);
+            int ry = CONTENT_Y + static_cast<int>(y * CONTENT_H / TV_H);
+            int rw = static_cast<int>(width);
+            int rh = static_cast<int>(height * CONTENT_H / TV_H);
+            if (rx < 0) { rw += rx; rx = 0; }
+            if (ry < CONTENT_Y) { rh -= CONTENT_Y - ry; ry = CONTENT_Y; }
+            if (rx + rw > TV_W) rw = TV_W - rx;
+            if (ry + rh > TV_H) rh = TV_H - ry;
+            if (rw > 0 && rh > 0)
+                ui_focus_ring(s_renderer, rx, ry, rw, rh);
+        }
+
+        char role[96] = {};
+        char name[192] = {};
+        ui_rect(s_renderer, 0, TV_H - 82, TV_W, 82, SDL_Color{0x12, 0x18, 0x28, 0xFF});
+        if (webkit_engine_accessibility_get_focus_summary(role, sizeof(role), name, sizeof(name))) {
+            ui_text(s_renderer, s_font_sm, role[0] ? role : "Page element", 14, TV_H - 54, COL_GREEN, 0);
+            ui_text(s_renderer, s_font_sm, name[0] ? name : "Unnamed element", 14, TV_H - 30, COL_WHITE, 0);
+        } else {
+            ui_text(s_renderer, s_font_sm, "Waiting for webpage accessibility tree...", 14, TV_H - 30, COL_WHITE, 0);
+        }
+    }
 
     draw_pro_hand_pointer();
     SDL_RenderPresent(s_renderer);
@@ -512,42 +541,125 @@ static void draw_browser_ui()
 
 // ─── On-screen keyboard ───────────────────────────────────────────────────────
 
-static void open_url_keyboard()
+static bool convert_swkbd_text_to_utf8(const char16_t* input, char* output, size_t capacity)
 {
+    if (!output || !capacity)
+        return false;
+    output[0] = '\0';
+    if (!input)
+        return false;
+
+    size_t used = 0;
+    for (size_t i = 0; input[i]; ++i) {
+        uint32_t codePoint = input[i];
+        if (codePoint >= 0xD800 && codePoint <= 0xDBFF) {
+            uint32_t low = input[i + 1];
+            if (low >= 0xDC00 && low <= 0xDFFF) {
+                codePoint = 0x10000 + ((codePoint - 0xD800) << 10) + (low - 0xDC00);
+                ++i;
+            } else
+                codePoint = 0xFFFD;
+        } else if (codePoint >= 0xDC00 && codePoint <= 0xDFFF)
+            codePoint = 0xFFFD;
+
+        unsigned char bytes[4];
+        size_t count = 0;
+        if (codePoint <= 0x7F) {
+            bytes[0] = static_cast<unsigned char>(codePoint);
+            count = 1;
+        } else if (codePoint <= 0x7FF) {
+            bytes[0] = static_cast<unsigned char>(0xC0 | (codePoint >> 6));
+            bytes[1] = static_cast<unsigned char>(0x80 | (codePoint & 0x3F));
+            count = 2;
+        } else if (codePoint <= 0xFFFF) {
+            bytes[0] = static_cast<unsigned char>(0xE0 | (codePoint >> 12));
+            bytes[1] = static_cast<unsigned char>(0x80 | ((codePoint >> 6) & 0x3F));
+            bytes[2] = static_cast<unsigned char>(0x80 | (codePoint & 0x3F));
+            count = 3;
+        } else {
+            bytes[0] = static_cast<unsigned char>(0xF0 | (codePoint >> 18));
+            bytes[1] = static_cast<unsigned char>(0x80 | ((codePoint >> 12) & 0x3F));
+            bytes[2] = static_cast<unsigned char>(0x80 | ((codePoint >> 6) & 0x3F));
+            bytes[3] = static_cast<unsigned char>(0x80 | (codePoint & 0x3F));
+            count = 4;
+        }
+        if (used + count >= capacity)
+            break;
+        memcpy(output + used, bytes, count);
+        used += count;
+    }
+    output[used] = '\0';
+    return used > 0;
+}
+
+static bool collect_onscreen_text(char* output, size_t capacity)
+{
+    if (!output || !capacity)
+        return false;
+    output[0] = '\0';
     void* workMem = MEMAllocFromDefaultHeapEx(SWKBD_WORK_SIZE, 0x1000);
-    if (!workMem) return;
+    if (!workMem)
+        return false;
 
     nn::swkbd::CreateArg ca = {};
     ca.workMemory = workMem;
     ca.regionType = nn::swkbd::RegionType::Europe;
-    if (!nn::swkbd::Create(ca)) { MEMFreeToDefaultHeap(workMem); return; }
+    if (!nn::swkbd::Create(ca)) {
+        MEMFreeToDefaultHeap(workMem);
+        return false;
+    }
 
     nn::swkbd::AppearArg aa = {};
     if (!nn::swkbd::AppearInputForm(aa)) {
-        nn::swkbd::Destroy(); MEMFreeToDefaultHeap(workMem); return;
+        nn::swkbd::Destroy();
+        MEMFreeToDefaultHeap(workMem);
+        return false;
     }
 
-    char result[MAX_URL] = {};
+    bool accepted = false;
     bool done = false;
     while (!done) {
-        VPADStatus vp; VPADReadError ve;
+        VPADStatus vp;
+        VPADReadError ve;
         VPADRead(VPAD_CHAN_0, &vp, 1, &ve);
-        nn::swkbd::ControllerInfo ci = {}; ci.vpad = &vp;
+        nn::swkbd::ControllerInfo ci = {};
+        ci.vpad = &vp;
         nn::swkbd::Calc(ci);
+
         bool isFirst = false;
         if (nn::swkbd::IsDecideOkButton(&isFirst)) {
-            const char16_t* str = nn::swkbd::GetInputFormString();
-            if (str) { int i=0; while(str[i]&&i<MAX_URL-1){result[i]=(char)(str[i]&0x7F);i++;} result[i]='\0'; }
+            accepted = convert_swkbd_text_to_utf8(nn::swkbd::GetInputFormString(), output, capacity);
             done = true;
-        } else if (nn::swkbd::IsDecideCancelButton(&isFirst)) done = true;
-        if (!done) { nn::swkbd::DrawTV(); nn::swkbd::DrawDRC(); SDL_RenderPresent(s_renderer); }
+        } else if (nn::swkbd::IsDecideCancelButton(&isFirst))
+            done = true;
+
+        if (!done) {
+            nn::swkbd::DrawTV();
+            nn::swkbd::DrawDRC();
+            SDL_RenderPresent(s_renderer);
+        }
         usleep(16000);
     }
-    nn::swkbd::DisappearInputForm(); nn::swkbd::Destroy(); MEMFreeToDefaultHeap(workMem);
-    if (result[0])
+
+    nn::swkbd::DisappearInputForm();
+    nn::swkbd::Destroy();
+    MEMFreeToDefaultHeap(workMem);
+    return accepted;
+}
+
+static void open_url_keyboard()
+{
+    char result[MAX_URL] = {};
+    if (collect_onscreen_text(result, sizeof(result)))
         navigate_address_input(result);
 }
 
+static void open_page_text_keyboard()
+{
+    char result[1024] = {};
+    if (collect_onscreen_text(result, sizeof(result)))
+        webkit_engine_input_text(result);
+}
 // ─── Network helpers ──────────────────────────────────────────────────────────
 
 typedef struct { char* data; size_t size; } Buffer;
@@ -1266,6 +1378,38 @@ static void focus_activate()
     }
 }
 
+static void set_page_accessibility_mode(bool enabled)
+{
+    if (s_page_accessibility_mode == enabled)
+        return;
+    s_page_accessibility_mode = enabled;
+    webkit_engine_accessibility_set_enabled(enabled);
+    if (enabled)
+        webkit_engine_accessibility_move(1, false);
+}
+
+static void handle_page_accessibility_input(uint32_t buttons)
+{
+    if (buttons & VPAD_BUTTON_B) {
+        set_page_accessibility_mode(false);
+        return;
+    }
+    if (buttons & VPAD_BUTTON_UP)
+        webkit_engine_accessibility_move(-1, false);
+    if (buttons & VPAD_BUTTON_DOWN)
+        webkit_engine_accessibility_move(1, false);
+    if (buttons & VPAD_BUTTON_LEFT)
+        webkit_engine_accessibility_move(-1, true);
+    if (buttons & VPAD_BUTTON_RIGHT)
+        webkit_engine_accessibility_move(1, true);
+    if (buttons & VPAD_BUTTON_A) {
+        if (webkit_engine_accessibility_is_text_control())
+            open_page_text_keyboard();
+        else
+            webkit_engine_accessibility_activate();
+    }
+}
+
 
 // ─── Wii Remote input ─────────────────────────────────────────────────────────
 
@@ -1405,6 +1549,15 @@ static void handle_input(VPADStatus* vpad)
         s_tp_page_touch = false;
     }
 
+    if (btn & VPAD_BUTTON_R) {
+        set_page_accessibility_mode(!s_page_accessibility_mode);
+        return;
+    }
+    if (s_page_accessibility_mode) {
+        handle_page_accessibility_input(btn);
+        return;
+    }
+
     if (btn&VPAD_BUTTON_UP)    { if(s_focus_row==1){s_focus_row=0;s_focus_col=3;} }
     if (btn&VPAD_BUTTON_DOWN)  { if(s_focus_row==0){s_focus_row=1;s_focus_col=s_active_tab;} }
     if (btn&VPAD_BUTTON_LEFT)  { s_focus_col--; focus_clamp(); if(s_focus_row==1&&s_focus_col<s_tab_count) s_active_tab=s_focus_col; }
@@ -1523,6 +1676,7 @@ int main(int, char**)
 
     // Init WebKit engine and give it the SDL renderer for blitting
     webkit_engine_init(TV_W, TV_H);
+    webkit_engine_accessibility_set_enabled(false);
     webkit_engine_set_title_callback(on_webkit_page_title_changed);
     webkit_engine_set_renderer(s_renderer);
 
