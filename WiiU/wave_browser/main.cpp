@@ -96,6 +96,9 @@
 #define CONTENT_Y   (TOOLBAR_H + TAB_BAR_H)
 #define CONTENT_H   (TV_H - CONTENT_Y)
 
+#define ACCESSIBILITY_BTN_X (TV_W - 92)
+#define ACCESSIBILITY_BTN_Y 6
+#define ACCESSIBILITY_BTN_SIZE 36
 #define GEAR_BTN_X   (TV_W - 44)
 #define GEAR_BTN_Y    6
 #define GEAR_BTN_SIZE 36
@@ -297,6 +300,7 @@ static int s_focus_row = 0;
 static int s_focus_col = 3;
 static bool s_page_accessibility_mode = false;
 static int s_accessibility_navigation_type = WEBKIT_ACCESSIBILITY_NAVIGATION_ALL;
+static void set_page_accessibility_mode(bool enabled);
 static int s_stick_held   = 0;  // GamePad left stick repeat
 static int s_wii_stick_held = 0;  // Nunchuk stick repeat
 
@@ -592,6 +596,7 @@ static void draw_browser_ui()
     bool f2=(s_focus_row==0&&s_focus_col==2);
     bool f3=(s_focus_row==0&&s_focus_col==3);
     bool f4=(s_focus_row==0&&s_focus_col==4);
+    bool f5=(s_focus_row==0&&s_focus_col==5);
 
     sdl_rect(BTN_BACK_X,   6, BTN_SIZE, BTN_SIZE, COL_CHROME_BG);
     if (f0) ui_focus_ring(s_renderer, BTN_BACK_X, 6, BTN_SIZE, BTN_SIZE);
@@ -612,6 +617,15 @@ static void draw_browser_ui()
     if (s_tabs[s_active_tab].url[0])
         sdl_text(s_font_md, s_tabs[s_active_tab].url, ADDR_BAR_X+10,
                  ADDR_BAR_Y+ADDR_BAR_H-4, COL_ADDR_TEXT, 0);
+
+    sdl_rect(ACCESSIBILITY_BTN_X, ACCESSIBILITY_BTN_Y,
+             ACCESSIBILITY_BTN_SIZE, ACCESSIBILITY_BTN_SIZE, COL_CHROME_BG);
+    if (f5) ui_focus_ring(s_renderer, ACCESSIBILITY_BTN_X, ACCESSIBILITY_BTN_Y,
+                          ACCESSIBILITY_BTN_SIZE, ACCESSIBILITY_BTN_SIZE);
+    ui_text(s_renderer, s_font_sm, "A11Y",
+            ACCESSIBILITY_BTN_X + ACCESSIBILITY_BTN_SIZE / 2,
+            ACCESSIBILITY_BTN_Y + ACCESSIBILITY_BTN_SIZE - 8,
+            s_page_accessibility_mode ? COL_GREEN : COL_GRAY, 1);
 
     sdl_rect(GEAR_BTN_X, GEAR_BTN_Y, GEAR_BTN_SIZE, GEAR_BTN_SIZE, COL_CHROME_BG);
     if (f4) ui_focus_ring(s_renderer, GEAR_BTN_X, GEAR_BTN_Y, GEAR_BTN_SIZE, GEAR_BTN_SIZE);
@@ -642,7 +656,8 @@ static void draw_browser_ui()
     if (s_focus_row == 0) {
         static const char* toolbar_names[] = {
             "Back button", "Forward button", "Reload button",
-            "Address and search field", "Settings button"
+            "Address and search field", "Settings button",
+            "Page accessibility button"
         };
         if (s_focus_col == 3 && s_tabs[s_active_tab].url[0])
             snprintf(focus_label, sizeof(focus_label), "Address and search field: %s", s_tabs[s_active_tab].url);
@@ -1553,7 +1568,7 @@ static void focus_clamp()
 {
     if (s_focus_row==0) {
         if (s_focus_col<0) s_focus_col=0;
-        if (s_focus_col>4) s_focus_col=4;
+        if (s_focus_col>5) s_focus_col=5;
     } else {
         if (s_focus_col<0) s_focus_col=0;
         if (s_focus_col>s_tab_count) s_focus_col=s_tab_count;
@@ -1569,6 +1584,7 @@ static void focus_activate()
             case 2: webkit_engine_reload(); break;
             case 3: open_url_keyboard(); break;
             case 4: s_in_settings = true; settings_open(); break;
+            case 5: set_page_accessibility_mode(!s_page_accessibility_mode); break;
         }
     } else {
         if (s_focus_col < s_tab_count) {
@@ -1722,9 +1738,9 @@ static void handle_wii_remote_input(KPADStatus* kp)
     }
 
     if (btn & WPAD_BUTTON_1) {
-        s_focus_row = 0;
-        s_focus_col = 2;
-        focus_activate();
+        // Wii Remote has no GamePad R button; use 1 as its page-accessibility shortcut.
+        set_page_accessibility_mode(!s_page_accessibility_mode);
+        return;
     }
 
     if (btn & WPAD_BUTTON_2) {
@@ -1813,6 +1829,15 @@ static void handle_input(VPADStatus* vpad)
         s_tp_page_touch = false;
     }
 
+    // Keep the on-screen accessibility control available even while browse mode
+    // owns the directional buttons for page navigation.
+    if (s_tp_pressed && touch_hit(s_tp_x, s_tp_y,
+            ACCESSIBILITY_BTN_X, ACCESSIBILITY_BTN_Y,
+            ACCESSIBILITY_BTN_SIZE, ACCESSIBILITY_BTN_SIZE)) {
+        set_page_accessibility_mode(!s_page_accessibility_mode);
+        return;
+    }
+
     if ((btn & VPAD_BUTTON_R) && !s_page_accessibility_mode) {
         set_page_accessibility_mode(true);
         return;
@@ -1858,6 +1883,11 @@ static void handle_input(VPADStatus* vpad)
     if (s_tp_pressed) {
         int tx=s_tp_x, ty=s_tp_y;
 
+        if (touch_hit(tx,ty,ACCESSIBILITY_BTN_X,ACCESSIBILITY_BTN_Y,
+                      ACCESSIBILITY_BTN_SIZE,ACCESSIBILITY_BTN_SIZE)) {
+            set_page_accessibility_mode(!s_page_accessibility_mode);
+            return;
+        }
         if (touch_hit(tx,ty,GEAR_BTN_X,GEAR_BTN_Y,GEAR_BTN_SIZE,GEAR_BTN_SIZE)) {
             s_in_settings=true; settings_open(); return;
         }
