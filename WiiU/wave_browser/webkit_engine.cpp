@@ -46,28 +46,101 @@ void wkcRunLoopCycle();
 }
 
 // ─── State ───────────────────────────────────────────────────────────────────
-
-static bool           s_available = false;
-static int            s_w = 1280, s_h = 720;
-static unsigned char* s_pixels   = nullptr;
-static SDL_Renderer*  s_renderer = nullptr;
-static SDL_Texture*   s_texture  = nullptr;
-static bool           s_dirty    = false;
-static char           s_url[512] = {};
-static WKC::WKCWebView* s_webview = nullptr;
+static const int MAX_WEBKIT_TABS = 8;
+struct WebKitPage {
+    WKC::WKCWebView* view { nullptr };
+    unsigned char* pixels { nullptr };
+    SDL_Texture* texture { nullptr };
+    bool dirty { false };
+    char url[512] { };
+    WKC::AccessibilityObject accessibility_focus;
+    char accessibility_announcement[256] { };
+    unsigned int accessibility_announcement_frames { 0 };
+    WKC::PopupMenuClient* popup_menu_client { nullptr };
+    int popup_selected_index { -1 };
+};
+static bool s_available = false;
+static int s_w = 1280, s_h = 720;
+static SDL_Renderer* s_renderer = nullptr;
 static bool s_webkit_initialized = false;
+static bool s_peers_initialized = false;
+static WebKitPage s_pages[MAX_WEBKIT_TABS] = {};
+static int s_page_count = 0;
+static int s_active_page = -1;
+static bool s_accessibility_enabled = false;
+static char s_pending_url[512] = {};
 static WebKitEngineTitleCallback s_title_callback = nullptr;
 static char s_last_reported_title[256] = {};
-static bool s_accessibility_enabled = false;
-static WKC::AccessibilityObject s_accessibility_focus;
-static char s_accessibility_announcement[256] = {};
-static unsigned s_accessibility_announcement_frames = 0;
-static WKC::PopupMenuClient* s_popup_menu_client = nullptr;
-static int s_popup_selected_index = -1;
+static WKC::AccessibilityObject s_empty_accessibility_focus;
+static char s_empty_announcement[256] = {};
+static unsigned s_empty_announcement_frames = 0;
+static WKC::PopupMenuClient* s_empty_popup_client = nullptr;
+static int s_empty_popup_selected_index = -1;
+static WebKitPage* active_webkit_page()
+{
+    return s_active_page >= 0 && s_active_page < s_page_count ? &s_pages[s_active_page] : nullptr;
+}
+static WKC::WKCWebView* active_webkit_view()
+{
+    WebKitPage* page = active_webkit_page();
+    return page ? page->view : nullptr;
+}
+static WebKitPage* webkit_page_for_view(WKC::WKCWebView* view)
+{
+    if (!view) return nullptr;
+    for (int i = 0; i < s_page_count; ++i)
+        if (s_pages[i].view == view) return &s_pages[i];
+    return nullptr;
+}
+static WebKitPage* webkit_page_for_buffer(const void* pixels)
+{
+    if (!pixels) return nullptr;
+    for (int i = 0; i < s_page_count; ++i)
+        if (s_pages[i].pixels == pixels) return &s_pages[i];
+    return nullptr;
+}
+static void mark_page_dirty(WKC::WKCWebView* view)
+{
+    WebKitPage* page = webkit_page_for_view(view);
+    if (page) page->dirty = true;
+}
+static WKC::AccessibilityObject& active_accessibility_focus()
+{
+    WebKitPage* page = active_webkit_page();
+    return page ? page->accessibility_focus : s_empty_accessibility_focus;
+}
+static char* active_accessibility_announcement()
+{
+    WebKitPage* page = active_webkit_page();
+    return page ? page->accessibility_announcement : s_empty_announcement;
+}
+static unsigned int& active_accessibility_announcement_frames()
+{
+    WebKitPage* page = active_webkit_page();
+    return page ? page->accessibility_announcement_frames : s_empty_announcement_frames;
+}
+static WKC::PopupMenuClient*& active_popup_menu_client()
+{
+    WebKitPage* page = active_webkit_page();
+    return page ? page->popup_menu_client : s_empty_popup_client;
+}
+static int& active_popup_selected_index()
+{
+    WebKitPage* page = active_webkit_page();
+    return page ? page->popup_selected_index : s_empty_popup_selected_index;
+}
+static void refresh_accessibility_focus(WKC::WKCWebView* view)
+{
+    WebKitPage* page = webkit_page_for_view(view);
+    if (!page) return;
+    page->accessibility_focus = s_accessibility_enabled ? view->accessibilityFocusedObject() : WKC::AccessibilityObject();
+    page->dirty = true;
+}
 static void webkit_engine_report_page_title()
 {
-    if (!s_webview || !s_title_callback) return;
-    const unsigned short* title = s_webview->title();
+    WKC::WKCWebView* view = active_webkit_view();
+    if (!view || !s_title_callback) return;
+    const unsigned short* title = view->title();
     char utf8[sizeof(s_last_reported_title)] = {};
     size_t out = 0;
     if (title) for (size_t i = 0; title[i] && out + 4 < sizeof(utf8); ++i) {
@@ -121,6 +194,7 @@ using namespace WKC;
 
 class WaveChromeClient final : public WKC::ChromeClientIf {
 public:
+    explicit WaveChromeClient(WKC::WKCWebView* view) : m_view(view) { }
     void chromeDestroyed() override { }
     void setWindowRect(const WKCFloatRect&) override { }
     WKCFloatRect windowRect() override { WKCFloatRect rect{}; WKCFloatRect_SetXYWH(&rect, 0, 0, static_cast<float>(s_w), static_cast<float>(s_h)); return rect; }
@@ -131,34 +205,30 @@ public:
     void takeFocus(WKC::WKCFocusDirection) override { }
     void focusedNodeChanged(WKC::Node*) override
     {
-        if (!s_accessibility_enabled || !s_webview) return;
-        // Replace the retained handle even when focus becomes empty. Keeping the
-        // previous object here would leave a stale accessibility focus ring.
-        s_accessibility_focus = s_webview->accessibilityFocusedObject();
-        s_dirty = true;
+        refresh_accessibility_focus(m_view);
     }
     void postAccessibilityNotification(const WKC::AccessibilityObject& object,
                                        const WKC::String& notificationName) override
     {
-        if (!s_accessibility_enabled || !object.isValid() || object.isSecureField())
+        WebKitPage* page = webkit_page_for_view(m_view);
+        if (!page || !s_accessibility_enabled || !object.isValid() || object.isSecureField())
             return;
-
         WKC::CString& eventName = notificationName.utf8();
         if (!eventName.data() || strcmp(eventName.data(), "LiveRegionChanged"))
             return;
-
         WKC::String announcement = object.announcementText();
         WKC::CString& text = announcement.utf8();
         if (!text.data() || text.length() <= 0)
             return;
-
         size_t length = static_cast<size_t>(text.length());
-        if (length >= sizeof(s_accessibility_announcement))
-            length = sizeof(s_accessibility_announcement) - 1;
-        memcpy(s_accessibility_announcement, text.data(), length);
-        s_accessibility_announcement[length] = '\0';
-        s_accessibility_announcement_frames = 240;
-        s_dirty = true;
+        if (length >= sizeof(page->accessibility_announcement))
+            length = sizeof(page->accessibility_announcement) - 1;
+        while (length && (static_cast<unsigned char>(text.data()[length]) & 0xC0) == 0x80)
+            --length;
+        memcpy(page->accessibility_announcement, text.data(), length);
+        page->accessibility_announcement[length] = '\0';
+        page->accessibility_announcement_frames = 240;
+        page->dirty = true;
     }
     WKC::Page* createWindow(WKC::Frame*, const WKC::FrameLoadRequest&, const WKC::WindowFeatures&) override { return {}; }
     void show() override { }
@@ -184,14 +254,14 @@ public:
     bool shouldInterruptJavaScript() override { return false; }
     void registerProtocolHandler(const WKC::String&, const WKC::String&, const WKC::String&, const WKC::String&) override { }
     WKCRect windowResizerRect() const override { return {}; }
-    void repaint(const WKCRect&, bool, bool, bool) override { s_dirty = true; }
-    void invalidateContentsForSlowScroll(const WKCRect&, bool) override { s_dirty = true; }
-    void scroll(const WKCSize&, const WKCRect&, const WKCRect&) override { s_dirty = true; }
+    void repaint(const WKCRect&, bool, bool, bool) override { mark_page_dirty(m_view); }
+    void invalidateContentsForSlowScroll(const WKCRect&, bool) override { mark_page_dirty(m_view); }
+    void scroll(const WKCSize&, const WKCRect&, const WKCRect&) override { mark_page_dirty(m_view); }
     WKCPoint screenToWindow(const WKCPoint&) const override { return {}; }
     WKCRect windowToScreen(const WKCRect&) const override { return {}; }
     PlatformPageClient platformPageClient() const override { return {}; }
-    void contentsSizeChanged(WKC::Frame*, const WKCSize&) const override { s_dirty = true; }
-    void scheduleAnimation() override { s_dirty = true; }
+    void contentsSizeChanged(WKC::Frame*, const WKCSize&) const override { mark_page_dirty(m_view); }
+    void scheduleAnimation() override { mark_page_dirty(m_view); }
     void scrollbarsModeDidChange() const override { }
     void mouseDidMoveOverElement(const WKC::HitTestResult&, unsigned) override { }
     void setToolTip(const WKC::String&, WKC::TextDirection) override { }
@@ -201,22 +271,14 @@ public:
     void reachedApplicationCacheOriginQuota(WKC::SecurityOrigin*, int64_t) override { }
     void runOpenPanel(WKC::Frame*, WKC::FileChooser*) override { }
     void enumerateChosenDirectory(WKC::FileChooser*) override { }
-    void formStateDidChange(const WKC::Node*) override { }
+    void formStateDidChange(const WKC::Node*) override { refresh_accessibility_focus(m_view); }
     void elementDidFocus(const WKC::Node*) override
     {
-        if (!s_accessibility_enabled || !s_webview) return;
-        // Replace the retained handle even when focus becomes empty. Keeping the
-        // previous object here would leave a stale accessibility focus ring.
-        s_accessibility_focus = s_webview->accessibilityFocusedObject();
-        s_dirty = true;
+        refresh_accessibility_focus(m_view);
     }
     void elementDidBlur(const WKC::Node*) override
     {
-        if (!s_accessibility_enabled || !s_webview) return;
-        // Replace the retained handle even when focus becomes empty. Keeping the
-        // previous object here would leave a stale accessibility focus ring.
-        s_accessibility_focus = s_webview->accessibilityFocusedObject();
-        s_dirty = true;
+        refresh_accessibility_focus(m_view);
     }
     WKC::HTMLParserQuirks* createHTMLParserQuirks() override { return {}; }
     void setCursor(WKC::PlatformCursorHandle) override { }
@@ -231,15 +293,19 @@ public:
     bool selectItemAlignmentFollowsMenuWritingDirection() override { return false; }
     void numWheelEventHandlersChanged(unsigned) override { }
     void numTouchEventHandlersChanged(unsigned) override { }
-    bool hasOpenedPopup() override { return webkit_engine_popup_is_open(); }
+    bool hasOpenedPopup() override
+    {
+        WebKitPage* page = webkit_page_for_view(m_view);
+        return page && page->popup_menu_client && page->popup_menu_client->listSize() > 0;
+    }
     void populateVisitedLinks() override { }
     WKCFloatRect customHighlightRect(WKC::Node*, const WKC::String&, const WKCFloatRect&) override { return {}; }
     void paintCustomHighlight(WKC::Node*, const WKC::String&, const WKCFloatRect&, const WKCFloatRect&, bool, bool) override { }
     bool shouldReplaceWithGeneratedFileForUpload(const WKC::String&, WKC::String&) override { return false; }
     WKC::String generateReplacementFile(const WKC::String&) override { return WKC::String(); }
     void attachRootGraphicsLayer(WKC::Frame*, WKC::GraphicsLayer*) override { }
-    void setNeedsOneShotDrawingSynchronization() override { s_dirty = true; }
-    void scheduleCompositingLayerSync() override { s_dirty = true; }
+    void setNeedsOneShotDrawingSynchronization() override { mark_page_dirty(m_view); }
+    void scheduleCompositingLayerSync() override { mark_page_dirty(m_view); }
     bool allowsAcceleratedCompositing() const override { return false; }
     CompositingTriggerFlags allowedCompositingTriggers() const override { return {}; }
     bool supportsFullscreenForNode(const WKC::Node*) override { return false; }
@@ -252,6 +318,8 @@ public:
     void notifyScrollerThumbIsVisibleInRect(const WKCRect&) override { }
     void recommendedScrollbarStyleDidChange(int) override { }
     void needTouchEvents(bool) override { }
+private:
+    WKC::WKCWebView* m_view;
 };
 
 
@@ -331,47 +399,53 @@ public:
 
 class WaveDropDownListClient final : public WKC::DropDownListClientIf {
 public:
+    explicit WaveDropDownListClient(WKC::WKCWebView* view) : m_view(view) { }
     void show(const WKCRect&, WKC::FrameView*, int selected, WKC::PopupMenuClient* client) override
     {
-        if (!client)
-            return;
-        s_popup_menu_client = client;
+        if (!client) return;
+        WebKitPage* page = webkit_page_for_view(m_view);
+        if (!page) return;
+        page->popup_menu_client = client;
         const int count = client->listSize();
-        s_popup_selected_index = selected;
-        if (s_popup_selected_index < 0 || s_popup_selected_index >= count)
-            s_popup_selected_index = client->selectedIndex();
-        if (s_popup_selected_index < 0 || s_popup_selected_index >= count)
-            s_popup_selected_index = 0;
-        s_dirty = true;
+        page->popup_selected_index = selected;
+        if (page->popup_selected_index < 0 || page->popup_selected_index >= count)
+            page->popup_selected_index = client->selectedIndex();
+        if (page->popup_selected_index < 0 || page->popup_selected_index >= count)
+            page->popup_selected_index = 0;
+        page->dirty = true;
     }
 
     void hide(WKC::PopupMenuClient* client) override
     {
-        if (client && s_popup_menu_client == client) {
-            s_popup_menu_client = nullptr;
-            s_popup_selected_index = -1;
-            s_dirty = true;
+        WebKitPage* page = webkit_page_for_view(m_view);
+        if (page && client && page->popup_menu_client == client) {
+            page->popup_menu_client = nullptr;
+            page->popup_selected_index = -1;
+            page->dirty = true;
         }
     }
 
     void updateFromElement(WKC::PopupMenuClient* client) override
     {
-        if (!client || s_popup_menu_client != client)
+        WebKitPage* page = webkit_page_for_view(m_view);
+        if (!client || !page || page->popup_menu_client != client)
             return;
         const int count = client->listSize();
         const int selected = client->selectedIndex();
         if (selected >= 0 && selected < count)
-            s_popup_selected_index = selected;
-        else if (s_popup_selected_index >= count)
-            s_popup_selected_index = count > 0 ? count - 1 : -1;
-        s_dirty = true;
+            page->popup_selected_index = selected;
+        else if (page->popup_selected_index >= count)
+            page->popup_selected_index = count > 0 ? count - 1 : -1;
+        page->dirty = true;
     }
+private:
+    WKC::WKCWebView* m_view;
 };
 
 
 class WaveClientBuilders final : public WKC::WKCClientBuilders {
 public:
-    WKC::ChromeClientIf* createChromeClient(WKC::WKCWebView*) override { return new WaveChromeClient(); }
+    WKC::ChromeClientIf* createChromeClient(WKC::WKCWebView* view) override { return new WaveChromeClient(view); }
     void deleteChromeClient(WKC::ChromeClientIf* client) override { delete static_cast<WaveChromeClient*>(client); }
     WKC::ContextMenuClientIf* createContextMenuClient(WKC::WKCWebView*) override { return new WaveContextMenuClient(); }
     void deleteContextMenuClient(WKC::ContextMenuClientIf* client) override { delete static_cast<WaveContextMenuClient*>(client); }
@@ -381,7 +455,7 @@ public:
     void deleteEditorClient(WKC::EditorClientIf* client) override { delete static_cast<WaveEditorClient*>(client); }
     WKC::InspectorClientIf* createInspectorClient(WKC::WKCWebView*) override { return nullptr; }
     void deleteInspectorClient(WKC::InspectorClientIf*) override {}
-    WKC::DropDownListClientIf* createDropDownListClient(WKC::WKCWebView*) override { return new WaveDropDownListClient(); }
+    WKC::DropDownListClientIf* createDropDownListClient(WKC::WKCWebView* view) override { return new WaveDropDownListClient(view); }
     void deleteDropDownListClient(WKC::DropDownListClientIf* client) override { delete static_cast<WaveDropDownListClient*>(client); }
     WKC::GeolocationClientIf* createGeolocationClient(WKC::WKCWebView*) override { return nullptr; }
     void deleteGeolocationClient(WKC::GeolocationClientIf*) override {}
@@ -466,7 +540,7 @@ static ThrTLS* tls_get(void* thr) {
 // ─── Font / Offscreen ────────────────────────────────────────────────────────
 
 struct WKCFont { TTF_Font* f; int size; };
-struct WKCOff  { unsigned char* bmp; int rb, w, h; bool owned; };
+struct WKCOff  { unsigned char* bmp; int rb, w, h; bool owned; unsigned char* owner_pixels; };
 static const unsigned char k_white[4] = {0xFF,0xFF,0xFF,0xFF};
 
 // ─── UTF-16 → UTF-8 ──────────────────────────────────────────────────────────
@@ -1332,6 +1406,9 @@ void* wkcOffscreenNewPeer(int,void* bmp,int rb,const WKCSize* sz){
         o->owned = true;
         memset(o->bmp, 0xFF, (size_t)o->rb * (size_t)o->h);
     }
+    // Remember the page whose setOffscreen() buffer was supplied by WebKit.
+    // WKC can replace its internal bitmap during a resize.
+    o->owner_pixels = bmp ? (unsigned char*)bmp : nullptr;
     return o;
 }
 bool wkcOffscreenIsAcceleratedPeer(void*) { return false; }
@@ -1418,11 +1495,15 @@ void wkcOffscreenSetUseInterpolationForImagePeer(void*,bool){}
 void wkcOffscreenSetUseAntiAliasForPolygonPeer(void*,bool)  {}
 void* wkcOffscreenBitmapPeer(void* p,int* rb){
     if(!p) return nullptr;
-    auto*o=(WKCOff*)p;
+    auto* o=(WKCOff*)p;
     if(rb) *rb=o->rb;
-    if(s_pixels&&o->w==s_w&&o->h==s_h){
-        memcpy(s_pixels,o->bmp,(size_t)o->rb*o->h);
-        s_dirty=true;
+    WebKitPage* owner = webkit_page_for_buffer(o->owner_pixels);
+    if (owner && owner->pixels && o->w == s_w && o->h == s_h) {
+        // Keep the browser-owned framebuffer stable even when WKC allocates a
+        // replacement bitmap for this page during offscreen resizing.
+        if (owner->pixels != o->bmp)
+            memcpy(owner->pixels, o->bmp, (size_t)o->rb * (size_t)o->h);
+        owner->dirty = true;
     }
     return o->bmp;
 }
@@ -1431,24 +1512,30 @@ void* wkcOffscreenBitmapPeer(void* p,int* rb){
 } // extern "C"
 // =============================================================================
 
-bool webkit_engine_init(int w, int h)
+static void release_webkit_page(WebKitPage& page, bool had_focus)
 {
-    s_w=w; s_h=h;
-    if (w <= 0 || h <= 0)
-        return false;
-    if (s_webview || s_webkit_initialized || s_pixels)
-        webkit_engine_shutdown();
-
-    // Validate all size arithmetic before allocating or clearing the page
-    // framebuffer; signed w*h*4 can overflow even when each dimension is > 0.
-    if ((size_t)w > SIZE_MAX / 4 / (size_t)h)
-        return false;
-    const size_t pixelBytes = (size_t)w * (size_t)h * 4;
-    s_pixels = (unsigned char*)malloc(pixelBytes);
-    if (!s_pixels)
-        return false;
-    memset(s_pixels, 0xFF, pixelBytes);
-
+    page.accessibility_focus=WKC::AccessibilityObject();
+    page.accessibility_announcement[0]='\0';
+    page.accessibility_announcement_frames=0;
+    page.popup_menu_client=nullptr;
+    page.popup_selected_index=-1;
+    if(page.view) {
+        if(had_focus) page.view->notifyFocusOut();
+        page.view->setVisibilityState(WKC::WKCWebView::PageVisibilityStateHidden,false);
+        WKC::WKCWebView::deleteWKCWebView(page.view);
+        page.view=nullptr;
+    }
+    if(page.texture) { SDL_DestroyTexture(page.texture); page.texture=nullptr; }
+    free(page.pixels); page.pixels=nullptr; page.dirty=false; page.url[0]='\0';
+}
+bool webkit_engine_init(int w,int h)
+{
+    if(w<=0||h<=0) return false;
+    if(s_webkit_initialized||s_page_count||s_peers_initialized) webkit_engine_shutdown();
+    if((size_t)w>SIZE_MAX/4/(size_t)h) return false;
+    s_w=w;s_h=h;
+    for(int i=0;i<MAX_WEBKIT_TABS;++i) s_pages[i]=WebKitPage { };
+    s_page_count=0;s_active_page=-1;s_accessibility_enabled=false;
     wkcTimerInitializePeer(nullptr);
     wkcThreadInitializePeer();
     wkcMemoryInitializePeer(nullptr,nullptr,nullptr);
@@ -1457,344 +1544,242 @@ bool webkit_engine_init(int w, int h)
     wkcSystemInitializePeer();
     wkcSSLInitializePeer();
     wkcFontEngineInitializePeer(nullptr,0,nullptr,nullptr,false);
-
-    // Initialize the actual WebKit runtime from the downloaded full-engine
-    // archive, then create a WebView backed by the WKC platform peers above.
-    if (!WKC::WKCWebKitInitialize(nullptr, 0, nullptr, 0,
-                                  s_memory_handler, s_timer_handler)) {
-        fprintf(stderr, "WebKit-WiiU initialization failed\n");
-        wkcSSLFinalizePeer();
-        wkcFontEngineFinalizePeer();
-        wkcSystemFinalizePeer();
-        wkcDebugPrintFinalizePeer();
-        wkcFileFinalizePeer();
-        wkcMemoryFinalizePeer();
-        wkcThreadFinalizePeer();
-        wkcTimerFinalizePeer();
-        free(s_pixels);
-        s_pixels = nullptr;
-        return false;
+    s_peers_initialized=true;
+    if(!WKC::WKCWebKitInitialize(nullptr,0,nullptr,0,s_memory_handler,s_timer_handler)) {
+        fprintf(stderr,"WebKit-WiiU initialization failed\n");
+        webkit_engine_shutdown(); return false;
     }
-    s_webkit_initialized = true;
-    s_webview = WKC::WKCWebView::create(s_client_builders);
-    if (!s_webview) {
-        fprintf(stderr, "WebKit-WiiU could not create WKCWebView\n");
-        WKC::WKCWebKitFinalize();
-        s_webkit_initialized = false;
-        wkcSSLFinalizePeer();
-        wkcFontEngineFinalizePeer();
-        wkcSystemFinalizePeer();
-        wkcDebugPrintFinalizePeer();
-        wkcFileFinalizePeer();
-        wkcMemoryFinalizePeer();
-        wkcThreadFinalizePeer();
-        wkcTimerFinalizePeer();
-        free(s_pixels);
-        s_pixels = nullptr;
-        return false;
+    s_webkit_initialized=true;s_available=true;
+    if(!webkit_engine_create_tab(0)) {
+        fprintf(stderr,"WebKit-WiiU could not create the initial tab\n");
+        webkit_engine_shutdown(); return false;
     }
-
-    WKCSize offscreen = {};
-    offscreen.fWidth = w;
-    offscreen.fHeight = h;
-    if (!s_webview->setOffscreen(WKC::EOffscreenFormatARGB8888, s_pixels, w * 4,
-                                 offscreen, offscreen, true, &offscreen, true)) {
-        fprintf(stderr, "WebKit-WiiU could not attach the page framebuffer\n");
-        WKC::WKCWebView::deleteWKCWebView(s_webview);
-        s_webview = nullptr;
-        WKC::WKCWebKitFinalize();
-        s_webkit_initialized = false;
-        wkcSSLFinalizePeer();
-        wkcFontEngineFinalizePeer();
-        wkcSystemFinalizePeer();
-        wkcDebugPrintFinalizePeer();
-        wkcFileFinalizePeer();
-        wkcMemoryFinalizePeer();
-        wkcThreadFinalizePeer();
-        wkcTimerFinalizePeer();
-        free(s_pixels);
-        s_pixels = nullptr;
-        return false;
-    }
-    s_available = true;
-
-    // Wave Browser may set its startup URL before the engine has been created.
-    // Replay that pending navigation now that WKCWebView is ready; otherwise
-    // the early Google request would only paint the fallback surface.
-    if (s_url[0] != '\0') {
-        if (!s_webview->loadURLOrSearch(s_url)) {
-            fprintf(stderr, "WebKit-WiiU rejected pending startup URL: %s\n", s_url);
-        } else {
-            s_dirty = true;
-        }
+    webkit_engine_select_tab(0);
+    if(s_pending_url[0]) {
+        char pending[sizeof(s_pending_url)];
+        strncpy(pending,s_pending_url,sizeof(pending)-1);
+        pending[sizeof(pending)-1]='\0';s_pending_url[0]='\0';
+        webkit_engine_navigate(pending);
     }
     return true;
 }
-
+bool webkit_engine_create_tab(int tab_index)
+{
+    if(!s_available||!s_webkit_initialized||tab_index!=s_page_count||tab_index<0||tab_index>=MAX_WEBKIT_TABS) return false;
+    if((size_t)s_w>SIZE_MAX/4/(size_t)s_h) return false;
+    const size_t pixelBytes=(size_t)s_w*(size_t)s_h*4;
+    WebKitPage page={};
+    page.pixels=(unsigned char*)malloc(pixelBytes);
+    if(!page.pixels) return false;
+    memset(page.pixels,0xFF,pixelBytes);
+    page.view=WKC::WKCWebView::create(s_client_builders);
+    if(!page.view) { free(page.pixels);return false; }
+    WKCSize offscreen={};offscreen.fWidth=s_w;offscreen.fHeight=s_h;
+    if(!page.view->setOffscreen(WKC::EOffscreenFormatARGB8888,page.pixels,s_w*4,offscreen,offscreen,true,&offscreen,true)) {
+        WKC::WKCWebView::deleteWKCWebView(page.view);free(page.pixels);return false;
+    }
+    page.view->setVisibilityState(WKC::WKCWebView::PageVisibilityStateHidden,false);
+    if(s_accessibility_enabled) page.view->setAccessibilityEnabled(true);
+    if(s_renderer) {
+        page.texture=SDL_CreateTexture(s_renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,s_w,s_h);
+        if(!page.texture) { WKC::WKCWebView::deleteWKCWebView(page.view);free(page.pixels);return false; }
+    }
+    page.dirty=true;s_pages[tab_index]=page;++s_page_count;return true;
+}
+void webkit_engine_select_tab(int tab_index)
+{
+    if(!s_available||tab_index<0||tab_index>=s_page_count||!s_pages[tab_index].view||s_active_page==tab_index) return;
+    WebKitPage* previous=active_webkit_page();
+    if(previous&&previous->view) {
+        previous->view->notifyFocusOut();
+        previous->view->setVisibilityState(WKC::WKCWebView::PageVisibilityStateHidden,false);
+    }
+    s_active_page=tab_index;
+    WebKitPage& next=s_pages[s_active_page];
+    next.view->setVisibilityState(WKC::WKCWebView::PageVisibilityStateVisible,false);
+    next.view->notifyFocusIn();next.dirty=true;
+    s_last_reported_title[0]='\0';
+}
+void webkit_engine_close_tab(int tab_index)
+{
+    if(!s_available||s_page_count<=1||tab_index<0||tab_index>=s_page_count) return;
+    if(tab_index==s_active_page&&webkit_engine_popup_is_open()) webkit_engine_popup_cancel();
+    const bool wasActive=tab_index==s_active_page;
+    release_webkit_page(s_pages[tab_index],wasActive);
+    for(int i=tab_index;i<s_page_count-1;++i)s_pages[i]=s_pages[i+1];
+    --s_page_count;s_pages[s_page_count]=WebKitPage { };
+    if(s_active_page>tab_index)--s_active_page;
+    else if(wasActive){s_active_page=-1;webkit_engine_select_tab(tab_index<s_page_count?tab_index:s_page_count-1);}
+}
 void webkit_engine_set_renderer(SDL_Renderer* ren)
 {
-    s_renderer=ren;
-    if(s_renderer&&!s_texture)
-        s_texture=SDL_CreateTexture(s_renderer,SDL_PIXELFORMAT_ARGB8888,
-                                    SDL_TEXTUREACCESS_STREAMING,s_w,s_h);
+    s_renderer=ren;if(!s_renderer)return;
+    for(int i=0;i<s_page_count;++i) {
+        WebKitPage& page=s_pages[i];
+        if(!page.texture&&page.view) {
+            page.texture=SDL_CreateTexture(s_renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,s_w,s_h);
+            page.dirty=true;
+        }
+    }
 }
-
 void webkit_engine_set_title_callback(WebKitEngineTitleCallback callback)
 {
-    s_title_callback = callback;
-    s_last_reported_title[0] = '\0';
+    s_title_callback=callback;s_last_reported_title[0]='\0';
 }
-
 void webkit_engine_navigate(const char* url)
 {
-    if(!url) return;
-    s_accessibility_focus = WKC::AccessibilityObject();
-    s_accessibility_announcement[0] = '\0';
-    s_accessibility_announcement_frames = 0;
-    webkit_engine_popup_cancel();
-    strncpy(s_url,url,sizeof(s_url)-1);
-    s_last_reported_title[0] = '\0';
-    if (s_available && s_webview) {
-        if (s_webview->loadURLOrSearch(url)) {
-            s_dirty = true;
-            return;
-        }
-        fprintf(stderr, "WebKit-WiiU rejected navigation URL: %s\n", url);
+    if(!url||!url[0])return;
+    WKC::WKCWebView* view=active_webkit_view();WebKitPage* page=active_webkit_page();
+    if(!view||!page||!s_available) {
+        strncpy(s_pending_url,url,sizeof(s_pending_url)-1);s_pending_url[sizeof(s_pending_url)-1]='\0';return;
     }
-    // Keep a visible failure surface rather than pretending the placeholder is
-    // a loaded page; navigation is retried when the engine becomes available.
-    if (s_pixels) {
-        memset(s_pixels, 0xF4, (size_t)s_w * s_h * 4);
-        for (int x = 0; x < s_w; ++x) {
-            uint8_t* p = s_pixels + x * 4;
-            p[0] = 0xFF; p[1] = 0x42; p[2] = 0x85; p[3] = 0xF4;
-        }
-        s_dirty = true;
-    }
+    page->accessibility_focus=WKC::AccessibilityObject();
+    page->accessibility_announcement[0]='\0';page->accessibility_announcement_frames=0;
+    page->popup_menu_client=nullptr;page->popup_selected_index=-1;
+    strncpy(page->url,url,sizeof(page->url)-1);page->url[sizeof(page->url)-1]='\0';
+    s_last_reported_title[0]='\0';
+    if(view->loadURLOrSearch(url))page->dirty=true;
+    else fprintf(stderr,"WebKit-WiiU rejected navigation URL: %s\n",url);
 }
-
-
+bool webkit_engine_get_url(char* out_url,unsigned int out_size)
+{
+    if(!out_url||!out_size)return false;out_url[0]='\0';
+    WKC::WKCWebView* view=active_webkit_view();
+    if(!s_available||!view)return false;
+    const char* uri=view->uri();if(!uri||!uri[0])return false;
+    strncpy(out_url,uri,out_size-1);out_url[out_size-1]='\0';return true;
+}
 bool webkit_engine_can_go_back(void)
 {
-    return s_available && s_webview && s_webview->canGoBack();
+    WKC::WKCWebView* view=active_webkit_view();return s_available&&view&&view->canGoBack();
 }
-
 bool webkit_engine_can_go_forward(void)
 {
-    return s_available && s_webview && s_webview->canGoForward();
+    WKC::WKCWebView* view=active_webkit_view();return s_available&&view&&view->canGoForward();
 }
-
 bool webkit_engine_go_back(void)
 {
-    return webkit_engine_can_go_back() && s_webview->goBack();
+    WKC::WKCWebView* view=active_webkit_view();return s_available&&view&&view->canGoBack()&&view->goBack();
 }
-
 bool webkit_engine_go_forward(void)
 {
-    return webkit_engine_can_go_forward() && s_webview->goForward();
+    WKC::WKCWebView* view=active_webkit_view();return s_available&&view&&view->canGoForward()&&view->goForward();
 }
-
 void webkit_engine_reload(void)
 {
-    if (s_available && s_webview)
-        s_webview->reload();
+    WKC::WKCWebView* view=active_webkit_view();if(s_available&&view)view->reload();
 }
-
 void webkit_engine_tick(void)
 {
-    if (s_accessibility_announcement_frames && !--s_accessibility_announcement_frames) {
-        s_accessibility_announcement[0] = '\0';
-        s_dirty = true;
-    }
-
-    // Drain main-thread tasks queued by the cURL worker before returning to the
-    // browser UI loop. Without this, navigation can fetch bytes on the worker
-    // but WebCore never receives the response/body callbacks to commit a page.
-    if (s_webkit_initialized)
-        WebCore::wkcRunLoopCycle();
-
-    if (s_available && s_webview) {
-        WKC::WKCWebKitWakeUp(nullptr);
-        s_webview->notifyServiceScriptedAnimations();
-        webkit_engine_report_page_title();
-    }
-    if (!s_timer_init) return;
-
-    struct TimerCall {
-        wkcTimeoutProc proc;
-        void* data;
-    };
-
-    const unsigned int now = now_ms();
-    OSLockMutex(&s_timer_mtx);
-
-    // Count due callbacks first so the snapshot can be allocated before any
-    // one-shot timer is deactivated. Never retain timer-list pointers while
-    // callbacks run: a callback is allowed to delete itself or another timer.
-    size_t dueCount = 0;
-    for (WKCTimer* t = s_timers; t; t = t->next) {
-        if (t->active && now >= t->fire_at && t->proc)
-            ++dueCount;
-    }
-
-    TimerCall* calls = dueCount
-        ? static_cast<TimerCall*>(malloc(dueCount * sizeof(TimerCall)))
-        : nullptr;
-    if (dueCount && !calls) {
-        OSUnlockMutex(&s_timer_mtx);
-        return;
-    }
-
-    size_t callCount = 0;
-    for (WKCTimer* t = s_timers; t; t = t->next) {
-        if (!t->active || now < t->fire_at)
-            continue;
-
-        if (t->proc) {
-            calls[callCount].proc = t->proc;
-            calls[callCount].data = t->data;
-            ++callCount;
+    for(int i=0;i<s_page_count;++i) {
+        WebKitPage& page=s_pages[i];
+        if(page.accessibility_announcement_frames&&!--page.accessibility_announcement_frames) {
+            page.accessibility_announcement[0]='\0';page.dirty=true;
         }
-
-        if (t->interval) {
-            t->fire_at = now + t->interval;
-            t->active = true;
-        } else {
-            t->active = false;
-        }
+    }
+    if(s_webkit_initialized)WebCore::wkcRunLoopCycle();
+    if(!s_available)return;
+    WKC::WKCWebKitWakeUp(nullptr);
+    for(int i=0;i<s_page_count;++i)if(s_pages[i].view)s_pages[i].view->notifyServiceScriptedAnimations();
+    WebKitPage* page=active_webkit_page();
+    if(page&&page->view){page->view->notifyPaintOffscreen(WKCRect{0,0,s_w,s_h});page->dirty=true;}
+    webkit_engine_report_page_title();
+    if(!s_timer_init)return;
+    struct TimerCall{wkcTimeoutProc proc;void* data;};
+    const unsigned int now=now_ms();OSLockMutex(&s_timer_mtx);
+    size_t dueCount=0;for(WKCTimer* t=s_timers;t;t=t->next)if(t->active&&now>=t->fire_at&&t->proc)++dueCount;
+    TimerCall* calls=dueCount?(TimerCall*)malloc(dueCount*sizeof(TimerCall)):nullptr;
+    if(dueCount&&!calls){OSUnlockMutex(&s_timer_mtx);return;}
+    size_t callCount=0;
+    for(WKCTimer* t=s_timers;t;t=t->next) {
+        if(!t->active||now<t->fire_at)continue;
+        if(t->proc){calls[callCount].proc=t->proc;calls[callCount].data=t->data;++callCount;}
+        if(t->interval){t->fire_at=now+t->interval;t->active=true;}else t->active=false;
     }
     OSUnlockMutex(&s_timer_mtx);
-
-    // The snapshot contains only callback/data values, so callbacks can
-    // safely start, cancel, or delete timers without invalidating iteration.
-    for (size_t i = 0; i < callCount; ++i)
-        calls[i].proc(calls[i].data);
+    for(size_t i=0;i<callCount;++i)calls[i].proc(calls[i].data);
     free(calls);
 }
-
 void webkit_engine_draw(int cx,int cy,int cw,int ch)
 {
-    if(!s_renderer||!s_texture||!s_pixels) return;
-    if(s_dirty||s_available){
-        SDL_UpdateTexture(s_texture,nullptr,s_pixels,s_w*4);
-        s_dirty=false;
-    }
-    SDL_Rect src={0,0,s_w,s_h};
-    SDL_Rect dst={cx,cy,cw,ch};
-    SDL_RenderCopy(s_renderer,s_texture,&src,&dst);
+    WebKitPage* page=active_webkit_page();if(!s_renderer||!page||!page->pixels||!page->view)return;
+    if(!page->texture){page->texture=SDL_CreateTexture(s_renderer,SDL_PIXELFORMAT_ARGB8888,SDL_TEXTUREACCESS_STREAMING,s_w,s_h);if(!page->texture)return;}
+    if(page->dirty){SDL_UpdateTexture(page->texture,nullptr,page->pixels,s_w*4);page->dirty=false;}
+    SDL_Rect src={0,0,s_w,s_h};SDL_Rect dst={cx,cy,cw,ch};SDL_RenderCopy(s_renderer,page->texture,&src,&dst);
 }
-
 void webkit_engine_input_text(const char* utf8)
 {
-    if (!s_available || !s_webview || !utf8) return;
-
-    const auto* input = reinterpret_cast<const unsigned char*>(utf8);
-    while (*input) {
-        uint32_t codePoint = 0xFFFD;
-        size_t sequenceLength = 1;
-
-        if (*input < 0x80) {
-            codePoint = *input;
-        } else if ((*input & 0xE0) == 0xC0 && input[1] && (input[1] & 0xC0) == 0x80) {
-            codePoint = ((*input & 0x1F) << 6) | (input[1] & 0x3F);
-            sequenceLength = 2;
-            if (codePoint < 0x80) codePoint = 0xFFFD;
-        } else if ((*input & 0xF0) == 0xE0 && input[1] && input[2] &&
-                   (input[1] & 0xC0) == 0x80 && (input[2] & 0xC0) == 0x80) {
-            codePoint = ((*input & 0x0F) << 12) | ((input[1] & 0x3F) << 6) | (input[2] & 0x3F);
-            sequenceLength = 3;
-            if (codePoint < 0x800 || (codePoint >= 0xD800 && codePoint <= 0xDFFF))
-                codePoint = 0xFFFD;
-        } else if ((*input & 0xF8) == 0xF0 && input[1] && input[2] && input[3] &&
-                   (input[1] & 0xC0) == 0x80 && (input[2] & 0xC0) == 0x80 &&
-                   (input[3] & 0xC0) == 0x80) {
-            codePoint = ((*input & 0x07) << 18) | ((input[1] & 0x3F) << 12) |
-                        ((input[2] & 0x3F) << 6) | (input[3] & 0x3F);
-            sequenceLength = 4;
-            if (codePoint < 0x10000 || codePoint > 0x10FFFF)
-                codePoint = 0xFFFD;
-        }
-
-        s_webview->notifyKeyChar(codePoint);
-        input += sequenceLength;
+    WKC::WKCWebView* view=active_webkit_view();if(!s_available||!view||!utf8)return;
+    const auto* input=reinterpret_cast<const unsigned char*>(utf8);size_t remaining=strlen(utf8);
+    while(remaining) {
+        uint32_t cp=0xFFFD;size_t n=1;
+        if(*input<0x80)cp=*input;
+        else if((*input&0xE0)==0xC0&&remaining>=2&&(input[1]&0xC0)==0x80){cp=((*input&0x1F)<<6)|(input[1]&0x3F);n=2;if(cp<0x80)cp=0xFFFD;}
+        else if((*input&0xF0)==0xE0&&remaining>=3&&(input[1]&0xC0)==0x80&&(input[2]&0xC0)==0x80){cp=((*input&0x0F)<<12)|((input[1]&0x3F)<<6)|(input[2]&0x3F);n=3;if(cp<0x800||(cp>=0xD800&&cp<=0xDFFF))cp=0xFFFD;}
+        else if((*input&0xF8)==0xF0&&remaining>=4&&(input[1]&0xC0)==0x80&&(input[2]&0xC0)==0x80&&(input[3]&0xC0)==0x80){cp=((*input&0x07)<<18)|((input[1]&0x3F)<<12)|((input[2]&0x3F)<<6)|(input[3]&0x3F);n=4;if(cp<0x10000||cp>0x10FFFF)cp=0xFFFD;}
+        view->notifyKeyChar(cp);input+=n;remaining-=n;
     }
 }
-// Keep the most recent page-space pointer location so wheel events carry
-// a real cursor position and a delta (the old implementation incorrectly
-// used the delta as both values).
-static int s_pointer_x = 0;
-static int s_pointer_y = 0;
-
+static int s_pointer_x=0,s_pointer_y=0;
 void webkit_engine_scroll(int dx,int dy)
 {
-    if (s_available && s_webview)
-        s_webview->notifyMouseWheel(WKCPoint{s_pointer_x, s_pointer_y}, WKCSize{dx, dy}, WKC::EModifierNone);
+    WKC::WKCWebView* view=active_webkit_view();
+    if(s_available&&view)view->notifyMouseWheel(WKCPoint{s_pointer_x,s_pointer_y},WKCSize{dx,dy},WKC::EModifierNone);
 }
 void webkit_engine_touch_down(int x,int y)
 {
-    s_pointer_x = x;
-    s_pointer_y = y;
-    if (s_available && s_webview)
-        s_webview->notifyMouseDown(WKCPoint{x, y}, WKC::EMouseButtonLeft, WKC::EModifierNone);
+    s_pointer_x=x;s_pointer_y=y;WKC::WKCWebView* view=active_webkit_view();
+    if(s_available&&view)view->notifyMouseDown(WKCPoint{x,y},WKC::EMouseButtonLeft,WKC::EModifierNone);
 }
 void webkit_engine_touch_up(int x,int y)
 {
-    s_pointer_x = x;
-    s_pointer_y = y;
-    if (s_available && s_webview)
-        s_webview->notifyMouseUp(WKCPoint{x, y}, WKC::EMouseButtonLeft, WKC::EModifierNone);
+    s_pointer_x=x;s_pointer_y=y;WKC::WKCWebView* view=active_webkit_view();
+    if(s_available&&view)view->notifyMouseUp(WKCPoint{x,y},WKC::EMouseButtonLeft,WKC::EModifierNone);
 }
 void webkit_engine_touch_move(int x,int y)
 {
-    s_pointer_x = x;
-    s_pointer_y = y;
-    if (s_available && s_webview)
-        s_webview->notifyMouseMove(WKCPoint{x, y}, WKC::EModifierNone);
+    s_pointer_x=x;s_pointer_y=y;WKC::WKCWebView* view=active_webkit_view();
+    if(s_available&&view)view->notifyMouseMove(WKCPoint{x,y},WKC::EModifierNone);
 }
 void webkit_engine_mouse_move(int x,int y)
 {
-    s_pointer_x = x;
-    s_pointer_y = y;
-    if (s_available && s_webview)
-        s_webview->notifyMouseMove(WKCPoint{x, y}, WKC::EModifierNone);
+    s_pointer_x=x;s_pointer_y=y;WKC::WKCWebView* view=active_webkit_view();
+    if(s_available&&view)view->notifyMouseMove(WKCPoint{x,y},WKC::EModifierNone);
 }
-bool webkit_engine_available(void){ return s_available; }
-
+bool webkit_engine_available(void){return s_available;}
 void webkit_engine_shutdown(void)
 {
-    webkit_engine_popup_cancel();
-    if(s_texture){SDL_DestroyTexture(s_texture);s_texture=nullptr;}
-    if (s_webview) {
-        WKC::WKCWebView::deleteWKCWebView(s_webview);
-        s_webview = nullptr;
+    if(s_page_count&&webkit_engine_popup_is_open())webkit_engine_popup_cancel();
+    for(int i=0;i<s_page_count;++i)release_webkit_page(s_pages[i],i==s_active_page);
+    for(int i=0;i<MAX_WEBKIT_TABS;++i)s_pages[i]=WebKitPage { };
+    s_page_count=0;s_active_page=-1;
+    if(s_webkit_initialized){WKC::WKCWebKitFinalize();s_webkit_initialized=false;}
+    if(s_peers_initialized){
+        wkcSSLFinalizePeer();wkcFontEngineFinalizePeer();wkcSystemFinalizePeer();wkcDebugPrintFinalizePeer();
+        wkcFileFinalizePeer();wkcMemoryFinalizePeer();wkcThreadFinalizePeer();wkcTimerFinalizePeer();
+        s_peers_initialized=false;
     }
-    if (s_webkit_initialized) {
-        WKC::WKCWebKitFinalize();
-        s_webkit_initialized = false;
-    }
-    wkcSSLFinalizePeer();
-    wkcFontEngineFinalizePeer();
-    wkcSystemFinalizePeer();
-    wkcDebugPrintFinalizePeer();
-    wkcFileFinalizePeer();
-    wkcMemoryFinalizePeer();
-    wkcThreadFinalizePeer();
-    wkcTimerFinalizePeer();
-    free(s_pixels);s_pixels=nullptr;
     s_available=false;
+    if(s_timer_init) {
+        OSLockMutex(&s_timer_mtx);
+        WKCTimer* timer=s_timers;
+        s_timers=nullptr;
+        while(timer) { WKCTimer* next=timer->next;free(timer);timer=next; }
+        OSUnlockMutex(&s_timer_mtx);
+    }
+    s_pending_url[0]='\0';s_last_reported_title[0]='\0';
 }
-
 void webkit_engine_key_down(int keycode)
 {
-    if (!s_available || !s_webview) return;
-    s_webview->notifyKeyPress((WKC::Key)keycode, WKC::EModifierNone);
+    WKC::WKCWebView* view=active_webkit_view();if(!s_available||!view||keycode<0||keycode>0xFF)return;
+    view->notifyKeyPress((WKC::Key)keycode,WKC::EModifierNone,false);
 }
-
 void webkit_engine_key_up(int keycode)
 {
-    if (!s_available || !s_webview) return;
-    s_webview->notifyKeyRelease((WKC::Key)keycode, WKC::EModifierNone);
+    WKC::WKCWebView* view=active_webkit_view();if(!s_available||!view||keycode<0||keycode>0xFF)return;
+    view->notifyKeyRelease((WKC::Key)keycode,WKC::EModifierNone);
 }
+
 
 namespace {
 static bool accessibilityObjectIsNavigable(const WKC::AccessibilityObject& object, bool headingsOnly)
@@ -1873,8 +1858,8 @@ static void focusAccessibilityObject(const WKC::AccessibilityObject& object)
         return;
     object.setFocused(true);
     object.scrollToMakeVisible();
-    s_accessibility_focus = object;
-    s_dirty = true;
+    active_accessibility_focus() = object;
+    if (active_webkit_page()) active_webkit_page()->dirty = true;
 }
 
 static bool copyAccessibilityString(const WKC::String& value, char* output, size_t capacity)
@@ -1924,29 +1909,29 @@ static void appendAccessibilityState(char* output, size_t capacity, const char* 
 
 void webkit_engine_accessibility_set_enabled(bool enabled)
 {
-    if (!s_webview)
-        return;
-    s_webview->setAccessibilityEnabled(enabled);
-    s_accessibility_enabled = enabled;
-    if (!enabled) {
-        if (s_accessibility_focus.isValid())
-            s_accessibility_focus.setFocused(false);
-        s_accessibility_focus = WKC::AccessibilityObject();
-        s_accessibility_announcement[0] = '\0';
-        s_accessibility_announcement_frames = 0;
-        s_dirty = true;
+    s_accessibility_enabled=enabled;
+    for(int i=0;i<s_page_count;++i) {
+        WebKitPage& page=s_pages[i];
+        if(page.view)page.view->setAccessibilityEnabled(enabled);
+        if(!enabled){
+            if(page.accessibility_focus.isValid())page.accessibility_focus.setFocused(false);
+            page.accessibility_focus=WKC::AccessibilityObject();
+            page.accessibility_announcement[0]='\0';
+            page.accessibility_announcement_frames=0;
+            page.dirty=true;
+        }
     }
+    if(enabled)refresh_accessibility_focus(active_webkit_view());
 }
-
 bool webkit_engine_accessibility_move(int direction, bool headings_only)
 {
-    if (!s_available || !s_webview || !s_accessibility_enabled || !direction)
+    if (!s_available || !active_webkit_view() || !s_accessibility_enabled || !direction)
         return false;
-    auto root = s_webview->accessibilityRootObject();
+    auto root = active_webkit_view()->accessibilityRootObject();
     if (!root.isValid())
         return false;
 
-    WKC::AccessibilityObject cursor = s_accessibility_focus;
+    WKC::AccessibilityObject cursor = active_accessibility_focus();
     bool includeCursor = false;
     if (!cursor.isValid()) {
         if (direction > 0)
@@ -1974,23 +1959,23 @@ bool webkit_engine_accessibility_move(int direction, bool headings_only)
 
 bool webkit_engine_accessibility_activate(void)
 {
-    if (!s_available || !s_webview || !s_accessibility_enabled || !s_accessibility_focus.isValid())
+    if (!s_available || !active_webkit_view() || !s_accessibility_enabled || !active_accessibility_focus().isValid())
         return false;
-    s_accessibility_focus.setFocused(true);
-    return s_accessibility_focus.press();
+    active_accessibility_focus().setFocused(true);
+    return active_accessibility_focus().press();
 }
 
 bool webkit_engine_accessibility_is_text_control(void)
 {
-    return s_accessibility_enabled && s_accessibility_focus.isValid() &&
-           (s_accessibility_focus.isTextControl() || s_accessibility_focus.isEditableWebArea());
+    return s_accessibility_enabled && active_accessibility_focus().isValid() &&
+           (active_accessibility_focus().isTextControl() || active_accessibility_focus().isEditableWebArea());
 }
 
 bool webkit_engine_accessibility_get_focus_bounds(float* x, float* y, float* width, float* height)
 {
-    if (!s_accessibility_enabled || !s_accessibility_focus.isValid() || !x || !y || !width || !height)
+    if (!s_accessibility_enabled || !active_accessibility_focus().isValid() || !x || !y || !width || !height)
         return false;
-    WKCFloatRect bounds = s_accessibility_focus.frame();
+    WKCFloatRect bounds = active_accessibility_focus().frame();
     if (!isfinite(bounds.fPoint.fX) || !isfinite(bounds.fPoint.fY) ||
         !isfinite(bounds.fSize.fWidth) || !isfinite(bounds.fSize.fHeight) ||
         bounds.fSize.fWidth <= 0 || bounds.fSize.fHeight <= 0)
@@ -2005,34 +1990,34 @@ bool webkit_engine_accessibility_get_focus_bounds(float* x, float* y, float* wid
 bool webkit_engine_accessibility_get_focus_summary(char* role, size_t role_capacity,
                                                      char* name, size_t name_capacity)
 {
-    if (!s_accessibility_enabled || !s_accessibility_focus.isValid())
+    if (!s_accessibility_enabled || !active_accessibility_focus().isValid())
         return false;
-    copyAccessibilityString(s_accessibility_focus.roleDescription(), role, role_capacity);
-    copyAccessibilityString(s_accessibility_focus.accessibleName(), name, name_capacity);
+    copyAccessibilityString(active_accessibility_focus().roleDescription(), role, role_capacity);
+    copyAccessibilityString(active_accessibility_focus().accessibleName(), name, name_capacity);
     return true;
 }
 
 bool webkit_engine_accessibility_get_focus_description(char* output, size_t capacity)
 {
-    if (!s_accessibility_enabled || !s_accessibility_focus.isValid() || !output || !capacity)
+    if (!s_accessibility_enabled || !active_accessibility_focus().isValid() || !output || !capacity)
         return false;
-    if (copyAccessibilityString(s_accessibility_focus.description(), output, capacity))
+    if (copyAccessibilityString(active_accessibility_focus().description(), output, capacity))
         return true;
-    return copyAccessibilityString(s_accessibility_focus.extendedDescription(), output, capacity);
+    return copyAccessibilityString(active_accessibility_focus().extendedDescription(), output, capacity);
 }
 
 bool webkit_engine_accessibility_get_focus_value(char* output, size_t capacity)
 {
-    if (!s_accessibility_enabled || !s_accessibility_focus.isValid() || !output || !capacity)
+    if (!s_accessibility_enabled || !active_accessibility_focus().isValid() || !output || !capacity)
         return false;
     output[0] = '\0';
 
-    if (s_accessibility_focus.isSecureField()) {
+    if (active_accessibility_focus().isSecureField()) {
         snprintf(output, capacity, "Secure input; value hidden");
         return true;
     }
 
-    WKC::String currentValue = s_accessibility_focus.value();
+    WKC::String currentValue = active_accessibility_focus().value();
     if (copyAccessibilityString(currentValue, output, capacity)) {
         char prefixed[192] = {};
         snprintf(prefixed, sizeof(prefixed), "Value: %s", output);
@@ -2040,22 +2025,22 @@ bool webkit_engine_accessibility_get_focus_value(char* output, size_t capacity)
         return true;
     }
 
-    if (copyAccessibilityString(s_accessibility_focus.valueDescription(), output, capacity)) {
+    if (copyAccessibilityString(active_accessibility_focus().valueDescription(), output, capacity)) {
         char prefixed[192] = {};
         snprintf(prefixed, sizeof(prefixed), "Value: %s", output);
         snprintf(output, capacity, "%s", prefixed);
         return true;
     }
 
-    if (s_accessibility_focus.supportsRangeValue()) {
+    if (active_accessibility_focus().supportsRangeValue()) {
         snprintf(output, capacity, "Value: %.3g (%.3g to %.3g)",
-                 s_accessibility_focus.rangeValue(),
-                 s_accessibility_focus.minimumRangeValue(),
-                 s_accessibility_focus.maximumRangeValue());
+                 active_accessibility_focus().rangeValue(),
+                 active_accessibility_focus().minimumRangeValue(),
+                 active_accessibility_focus().maximumRangeValue());
         return true;
     }
 
-    if (copyAccessibilityString(s_accessibility_focus.placeholderValue(), output, capacity)) {
+    if (copyAccessibilityString(active_accessibility_focus().placeholderValue(), output, capacity)) {
         char prefixed[192] = {};
         snprintf(prefixed, sizeof(prefixed), "Placeholder: %s", output);
         snprintf(output, capacity, "%s", prefixed);
@@ -2066,11 +2051,11 @@ bool webkit_engine_accessibility_get_focus_value(char* output, size_t capacity)
 
 bool webkit_engine_accessibility_get_focus_state(char* output, size_t capacity)
 {
-    if (!s_accessibility_enabled || !s_accessibility_focus.isValid() || !output || !capacity)
+    if (!s_accessibility_enabled || !active_accessibility_focus().isValid() || !output || !capacity)
         return false;
     output[0] = '\0';
 
-    const auto& object = s_accessibility_focus;
+    const auto& object = active_accessibility_focus();
     if (!object.isEnabled())
         appendAccessibilityState(output, capacity, "Disabled");
     if (object.isSecureField())
@@ -2122,31 +2107,31 @@ bool webkit_engine_accessibility_get_announcement(char* output, size_t capacity)
     if (!output || !capacity)
         return false;
     output[0] = '\0';
-    if (!s_accessibility_enabled || !s_accessibility_announcement[0])
+    if (!s_accessibility_enabled || !active_accessibility_announcement()[0])
         return false;
-    size_t length = strlen(s_accessibility_announcement);
+    size_t length = strlen(active_accessibility_announcement());
     if (length >= capacity)
         length = capacity - 1;
-    memcpy(output, s_accessibility_announcement, length);
+    memcpy(output, active_accessibility_announcement(), length);
     output[length] = '\0';
     return true;
 }
 
 bool webkit_engine_popup_is_open(void)
 {
-    return s_popup_menu_client && s_popup_menu_client->listSize() > 0;
+    return active_popup_menu_client() && active_popup_menu_client()->listSize() > 0;
 }
 
 unsigned int webkit_engine_popup_item_count(void)
 {
     if (!webkit_engine_popup_is_open())
         return 0;
-    return static_cast<unsigned int>(s_popup_menu_client->listSize());
+    return static_cast<unsigned int>(active_popup_menu_client()->listSize());
 }
 
 int webkit_engine_popup_selected_item(void)
 {
-    return webkit_engine_popup_is_open() ? s_popup_selected_index : -1;
+    return webkit_engine_popup_is_open() ? active_popup_selected_index() : -1;
 }
 
 bool webkit_engine_popup_get_item(unsigned int index, char* text, size_t capacity,
@@ -2156,13 +2141,13 @@ bool webkit_engine_popup_get_item(unsigned int index, char* text, size_t capacit
         return false;
 
     if (enabled)
-        *enabled = s_popup_menu_client->itemIsEnabledRespectingGroup(index);
+        *enabled = active_popup_menu_client()->itemIsEnabledRespectingGroup(index);
     if (separator)
-        *separator = s_popup_menu_client->itemIsSeparator(index);
+        *separator = active_popup_menu_client()->itemIsSeparator(index);
     if (label)
-        *label = s_popup_menu_client->itemIsLabel(index);
+        *label = active_popup_menu_client()->itemIsLabel(index);
 
-    WKC::String item = s_popup_menu_client->itemText(index);
+    WKC::String item = active_popup_menu_client()->itemText(index);
     if (text && capacity)
         copyAccessibilityString(item, text, capacity);
     return true;
@@ -2173,11 +2158,11 @@ void webkit_engine_popup_move(int direction)
     if (!webkit_engine_popup_is_open() || !direction)
         return;
 
-    const int count = s_popup_menu_client->listSize();
+    const int count = active_popup_menu_client()->listSize();
     if (count <= 0)
         return;
 
-    int candidate = s_popup_selected_index;
+    int candidate = active_popup_selected_index();
     if (candidate < 0 || candidate >= count)
         candidate = direction > 0 ? -1 : count;
 
@@ -2188,11 +2173,11 @@ void webkit_engine_popup_move(int direction)
         else if (candidate >= count)
             candidate = 0;
 
-        if (s_popup_menu_client->itemIsEnabledRespectingGroup(candidate) &&
-            !s_popup_menu_client->itemIsSeparator(candidate) &&
-            !s_popup_menu_client->itemIsLabel(candidate)) {
-            s_popup_selected_index = candidate;
-            s_dirty = true;
+        if (active_popup_menu_client()->itemIsEnabledRespectingGroup(candidate) &&
+            !active_popup_menu_client()->itemIsSeparator(candidate) &&
+            !active_popup_menu_client()->itemIsLabel(candidate)) {
+            active_popup_selected_index() = candidate;
+            if (active_webkit_page()) active_webkit_page()->dirty = true;
             return;
         }
     }
@@ -2203,22 +2188,22 @@ void webkit_engine_popup_accept(void)
     if (!webkit_engine_popup_is_open())
         return;
 
-    const int selected = s_popup_selected_index;
-    const int count = s_popup_menu_client->listSize();
+    const int selected = active_popup_selected_index();
+    const int count = active_popup_menu_client()->listSize();
     if (selected < 0 || selected >= count ||
-        !s_popup_menu_client->itemIsEnabledRespectingGroup(selected) ||
-        s_popup_menu_client->itemIsSeparator(selected) ||
-        s_popup_menu_client->itemIsLabel(selected))
+        !active_popup_menu_client()->itemIsEnabledRespectingGroup(selected) ||
+        active_popup_menu_client()->itemIsSeparator(selected) ||
+        active_popup_menu_client()->itemIsLabel(selected))
         return;
 
-    WKC::PopupMenuClient* client = s_popup_menu_client;
+    WKC::PopupMenuClient* client = active_popup_menu_client();
     client->valueChanged(static_cast<unsigned>(selected), true);
-    if (s_popup_menu_client == client) {
+    if (active_popup_menu_client() == client) {
         client->popupDidHide();
-        s_popup_menu_client = nullptr;
-        s_popup_selected_index = -1;
+        active_popup_menu_client() = nullptr;
+        active_popup_selected_index() = -1;
     }
-    s_dirty = true;
+    if (active_webkit_page()) active_webkit_page()->dirty = true;
 }
 
 void webkit_engine_popup_cancel(void)
@@ -2226,9 +2211,9 @@ void webkit_engine_popup_cancel(void)
     if (!webkit_engine_popup_is_open())
         return;
 
-    WKC::PopupMenuClient* client = s_popup_menu_client;
-    s_popup_menu_client = nullptr;
-    s_popup_selected_index = -1;
+    WKC::PopupMenuClient* client = active_popup_menu_client();
+    active_popup_menu_client() = nullptr;
+    active_popup_selected_index() = -1;
     client->popupDidHide();
-    s_dirty = true;
+    if (active_webkit_page()) active_webkit_page()->dirty = true;
 }

@@ -114,9 +114,23 @@ static int s_tab_count  = 1;
 static int s_active_tab = 0;
 static bool s_active_tab_is_new_tab = true;
 
+static const char* search_engine_home();
+
 static void on_webkit_page_title_changed(const char* title)
 {
-    if (s_active_tab_is_new_tab || !title || !title[0]) return;
+    if (!title || !title[0] || s_active_tab < 0 || s_active_tab >= s_tab_count)
+        return;
+    if (s_active_tab_is_new_tab) {
+        char current_url[MAX_URL] = {};
+        if (!webkit_engine_get_url(current_url, sizeof(current_url)))
+            return;
+        const char* home = search_engine_home();
+        if (home && strncmp(current_url, home, strlen(home)) == 0)
+            return;
+        s_active_tab_is_new_tab = false;
+        strncpy(s_tabs[s_active_tab].url, current_url, MAX_URL - 1);
+        s_tabs[s_active_tab].url[MAX_URL - 1] = '\0';
+    }
     strncpy(s_tabs[s_active_tab].title, title, sizeof(s_tabs[s_active_tab].title) - 1);
     s_tabs[s_active_tab].title[sizeof(s_tabs[s_active_tab].title) - 1] = '\0';
 }
@@ -146,17 +160,80 @@ static const char* search_engine_home()
 static void open_new_tab_page()
 {
     s_active_tab_is_new_tab = true;
+    s_tabs[s_active_tab].url[0] = '\0';
     strncpy(s_tabs[s_active_tab].title, "New Tab", sizeof(s_tabs[s_active_tab].title) - 1);
     s_tabs[s_active_tab].title[sizeof(s_tabs[s_active_tab].title) - 1] = '\0';
     webkit_engine_navigate(search_engine_home());
 }
 
+static void sync_active_tab_url()
+{
+    if (s_active_tab < 0 || s_active_tab >= s_tab_count)
+        return;
+    char current_url[MAX_URL] = {};
+    if (!webkit_engine_get_url(current_url, sizeof(current_url)))
+        return;
+    const char* home = search_engine_home();
+    if (s_active_tab_is_new_tab && home &&
+        strncmp(current_url, home, strlen(home)) == 0)
+        return;
+    s_active_tab_is_new_tab = false;
+    strncpy(s_tabs[s_active_tab].url, current_url, MAX_URL - 1);
+    s_tabs[s_active_tab].url[MAX_URL - 1] = '\0';
+}
+
+static void select_tab(int tab_index)
+{
+    if (tab_index < 0 || tab_index >= s_tab_count || tab_index == s_active_tab)
+        return;
+    sync_active_tab_url();
+    s_active_tab = tab_index;
+    s_active_tab_is_new_tab = !s_tabs[tab_index].url[0] &&
+        (!s_tabs[tab_index].title[0] || strcmp(s_tabs[tab_index].title, "New Tab") == 0);
+    webkit_engine_select_tab(tab_index);
+}
+
+static void close_tab_at(int tab_index)
+{
+    if (s_tab_count <= 1 || tab_index < 0 || tab_index >= s_tab_count)
+        return;
+    sync_active_tab_url();
+    const int previous_active = s_active_tab;
+    webkit_engine_close_tab(tab_index);
+    for (int i = tab_index; i < s_tab_count - 1; ++i)
+        s_tabs[i] = s_tabs[i + 1];
+    --s_tab_count;
+    if (previous_active > tab_index)
+        s_active_tab = previous_active - 1;
+    else if (previous_active == tab_index)
+        s_active_tab = tab_index < s_tab_count ? tab_index : s_tab_count - 1;
+    else
+        s_active_tab = previous_active;
+    if (s_active_tab < 0 || s_active_tab >= s_tab_count)
+        s_active_tab = s_tab_count - 1;
+    s_focus_row = 1;
+    s_focus_col = s_active_tab;
+    s_active_tab_is_new_tab = !s_tabs[s_active_tab].url[0] &&
+        (!s_tabs[s_active_tab].title[0] || strcmp(s_tabs[s_active_tab].title, "New Tab") == 0);
+    webkit_engine_select_tab(s_active_tab);
+}
+
 static void create_new_tab()
 {
-    if (s_tab_count >= MAX_TABS) return;
-    memset(&s_tabs[s_tab_count], 0, sizeof(Tab));
-    strncpy(s_tabs[s_tab_count].title, "New Tab", sizeof(s_tabs[s_tab_count].title) - 1);
-    s_active_tab = s_tab_count++;
+    if (s_tab_count >= MAX_TABS)
+        return;
+    sync_active_tab_url();
+    const int new_index = s_tab_count;
+    if (!webkit_engine_create_tab(new_index)) {
+        fprintf(stderr, "Wave Browser: could not create WebKit page for tab %d\n", new_index + 1);
+        return;
+    }
+    memset(&s_tabs[new_index], 0, sizeof(Tab));
+    strncpy(s_tabs[new_index].title, "New Tab", sizeof(s_tabs[new_index].title) - 1);
+    ++s_tab_count;
+    s_active_tab = new_index;
+    s_active_tab_is_new_tab = true;
+    webkit_engine_select_tab(new_index);
     open_new_tab_page();
 }
 
@@ -288,6 +365,7 @@ static uint32_t SaveCallback(void*)
 
 static void save_session()
 {
+    sync_active_tab_url();
     FILE* f = fopen(SESSION_PATH, "w");
     if (!f) return;
     fprintf(f, "tab_count=%d\nactive_tab=%d\n", s_tab_count, s_active_tab);
@@ -386,8 +464,8 @@ static void handle_switcher_input(VPADStatus* vpad)
 {
     uint32_t btn = vpad->trigger;
     if ((btn & VPAD_BUTTON_MINUS) || (btn & VPAD_BUTTON_B)) { s_show_tab_switcher = false; return; }
-    if ((btn & VPAD_BUTTON_ZL) && s_active_tab > 0)               s_active_tab--;
-    if ((btn & VPAD_BUTTON_ZR) && s_active_tab < s_tab_count - 1) s_active_tab++;
+    if ((btn & VPAD_BUTTON_ZL) && s_active_tab > 0)               select_tab(s_active_tab - 1);
+    if ((btn & VPAD_BUTTON_ZR) && s_active_tab < s_tab_count - 1) select_tab(s_active_tab + 1);
     if (btn & VPAD_BUTTON_A) { s_show_tab_switcher = false; return; }
 
     if (s_tp_pressed) {
@@ -397,7 +475,7 @@ static void handle_switcher_input(VPADStatus* vpad)
         for (int i=0;i<s_tab_count;i++) {
             int cx=sx+i*(CW+CG);
             if (s_tp_x>=cx&&s_tp_x<cx+CW&&s_tp_y>=cy&&s_tp_y<cy+CH) {
-                s_active_tab=i; s_show_tab_switcher=false; break;
+                select_tab(i); s_show_tab_switcher=false; break;
             }
         }
     }
@@ -1462,7 +1540,7 @@ static void focus_activate()
         }
     } else {
         if (s_focus_col < s_tab_count) {
-            s_active_tab = s_focus_col;
+            select_tab(s_focus_col);
         } else if (s_tab_count < MAX_TABS) {
             create_new_tab();
             s_focus_col  = s_active_tab;
@@ -1548,13 +1626,13 @@ static void handle_wii_remote_input(KPADStatus* kp)
         s_focus_col--;
         focus_clamp();
         if (s_focus_row == 1 && s_focus_col < s_tab_count)
-            s_active_tab = s_focus_col;
+            select_tab(s_focus_col);
     }
     if (btn & WPAD_BUTTON_RIGHT) {
         s_focus_col++;
         focus_clamp();
         if (s_focus_row == 1 && s_focus_col < s_tab_count)
-            s_active_tab = s_focus_col;
+            select_tab(s_focus_col);
     }
 
     if (btn & WPAD_BUTTON_A)
@@ -1577,11 +1655,7 @@ static void handle_wii_remote_input(KPADStatus* kp)
         } else if (s_tab_count > 1) {
             int ci = (s_focus_row == 1 && s_focus_col < s_tab_count)
                      ? s_focus_col : s_active_tab;
-            for (int i = ci; i < s_tab_count - 1; i++) s_tabs[i] = s_tabs[i+1];
-            s_tab_count--;
-            if (s_active_tab >= s_tab_count) s_active_tab = s_tab_count - 1;
-            s_active_tab = (s_focus_col < s_tab_count) ? s_focus_col : s_tab_count - 1;
-            s_focus_col  = s_active_tab;
+            close_tab_at(ci);
         }
     }
 
@@ -1619,13 +1693,13 @@ static void handle_wii_remote_input(KPADStatus* kp)
                     s_focus_col--;
                     focus_clamp();
                     if (s_focus_row == 1 && s_focus_col < s_tab_count)
-                        s_active_tab = s_focus_col;
+                        select_tab(s_focus_col);
                 }
                 if (nx > STICK_DEAD) {
                     s_focus_col++;
                     focus_clamp();
                     if (s_focus_row == 1 && s_focus_col < s_tab_count)
-                        s_active_tab = s_focus_col;
+                        select_tab(s_focus_col);
                 }
             }
         } else {
@@ -1688,8 +1762,8 @@ static void handle_input(VPADStatus* vpad)
 
     if (btn&VPAD_BUTTON_UP)    { if(s_focus_row==1){s_focus_row=0;s_focus_col=3;} }
     if (btn&VPAD_BUTTON_DOWN)  { if(s_focus_row==0){s_focus_row=1;s_focus_col=s_active_tab;} }
-    if (btn&VPAD_BUTTON_LEFT)  { s_focus_col--; focus_clamp(); if(s_focus_row==1&&s_focus_col<s_tab_count) s_active_tab=s_focus_col; }
-    if (btn&VPAD_BUTTON_RIGHT) { s_focus_col++; focus_clamp(); if(s_focus_row==1&&s_focus_col<s_tab_count) s_active_tab=s_focus_col; }
+    if (btn&VPAD_BUTTON_LEFT)  { s_focus_col--; focus_clamp(); if(s_focus_row==1&&s_focus_col<s_tab_count) select_tab(s_focus_col); }
+    if (btn&VPAD_BUTTON_RIGHT) { s_focus_col++; focus_clamp(); if(s_focus_row==1&&s_focus_col<s_tab_count) select_tab(s_focus_col); }
 
     float sx=vpad->leftStick.x, sy=vpad->leftStick.y;
     bool any=(sx<-STICK_DEAD||sx>STICK_DEAD||sy>STICK_DEAD||sy<-STICK_DEAD);
@@ -1700,13 +1774,13 @@ static void handle_input(VPADStatus* vpad)
         if (fire) {
             if (sy> STICK_DEAD&&s_focus_row==1){s_focus_row=0;s_focus_col=3;}
             if (sy<-STICK_DEAD&&s_focus_row==0){s_focus_row=1;s_focus_col=s_active_tab;}
-            if (sx<-STICK_DEAD){s_focus_col--;focus_clamp();if(s_focus_row==1&&s_focus_col<s_tab_count)s_active_tab=s_focus_col;}
-            if (sx> STICK_DEAD){s_focus_col++;focus_clamp();if(s_focus_row==1&&s_focus_col<s_tab_count)s_active_tab=s_focus_col;}
+            if (sx<-STICK_DEAD){s_focus_col--;focus_clamp();if(s_focus_row==1&&s_focus_col<s_tab_count)select_tab(s_focus_col);}
+            if (sx> STICK_DEAD){s_focus_col++;focus_clamp();if(s_focus_row==1&&s_focus_col<s_tab_count)select_tab(s_focus_col);}
         }
     } else s_stick_held=0;
 
-    if ((btn&VPAD_BUTTON_ZL)&&s_active_tab>0)              { s_active_tab--;s_focus_row=1;s_focus_col=s_active_tab; }
-    if ((btn&VPAD_BUTTON_ZR)&&s_active_tab<s_tab_count-1)  { s_active_tab++;s_focus_row=1;s_focus_col=s_active_tab; }
+    if ((btn&VPAD_BUTTON_ZL)&&s_active_tab>0)              { select_tab(s_active_tab-1);s_focus_row=1;s_focus_col=s_active_tab; }
+    if ((btn&VPAD_BUTTON_ZR)&&s_active_tab<s_tab_count-1)  { select_tab(s_active_tab+1);s_focus_row=1;s_focus_col=s_active_tab; }
     if (btn&VPAD_BUTTON_A) focus_activate();
 
     if ((btn&VPAD_BUTTON_X)&&s_tab_count<MAX_TABS) {
@@ -1714,11 +1788,7 @@ static void handle_input(VPADStatus* vpad)
     }
     if ((btn&VPAD_BUTTON_Y)&&s_tab_count>1) {
         int ci=(s_focus_row==1&&s_focus_col<s_tab_count)?s_focus_col:s_active_tab;
-        for(int i=ci;i<s_tab_count-1;i++) s_tabs[i]=s_tabs[i+1];
-        s_tab_count--;
-        if(s_active_tab>=s_tab_count) s_active_tab=s_tab_count-1;
-        s_active_tab = (s_focus_col<s_tab_count)?s_focus_col:s_tab_count-1;
-        s_focus_col  = s_active_tab;
+        close_tab_at(ci);
     }
     if ((btn&VPAD_BUTTON_MINUS)&&g_settings.improved_multitasking) s_show_tab_switcher=true;
 
@@ -1745,12 +1815,10 @@ static void handle_input(VPADStatus* vpad)
         for (int i=0;i<s_tab_count;i++) {
             if (s_tab_count>1 &&
                 touch_hit(tx,ty, i*TAB_W+TAB_W-20, TOOLBAR_H, 20, TAB_H)) {
-                for(int j=i;j<s_tab_count-1;j++) s_tabs[j]=s_tabs[j+1];
-                s_tab_count--;
-                if(s_active_tab>=s_tab_count) s_active_tab=s_tab_count-1;
-                s_focus_row=1; s_focus_col=s_active_tab; return;
+                close_tab_at(i);
+                return;
             }            if (touch_hit(tx,ty, i*TAB_W, TOOLBAR_H, TAB_W-20, TAB_H)) {
-                s_active_tab=i; s_focus_row=1; s_focus_col=i; return;
+                select_tab(i); s_focus_row=1; s_focus_col=i; return;
             }
         }
 
@@ -1825,13 +1893,26 @@ int main(int, char**)
             strncpy(s_tabs[0].title, "New Tab", sizeof(s_tabs[0].title) - 1);
         }
     }
-    s_active_tab_is_new_tab = !s_tabs[s_active_tab].url[0] && (!s_tabs[s_active_tab].title[0] || strcmp(s_tabs[s_active_tab].title, "New Tab") == 0);
-    if (s_tabs[s_active_tab].url[0]) {
-        s_active_tab_is_new_tab = false;
-        webkit_engine_navigate(s_tabs[s_active_tab].url);
+    // Restore each saved tab into its own independent WKCWebView.
+    for (int i = 1; i < s_tab_count; ++i) {
+        if (!webkit_engine_create_tab(i)) {
+            fprintf(stderr, "Wave Browser: could not restore WebKit tab %d; keeping earlier tabs\n", i + 1);
+            s_tab_count = i;
+            break;
+        }
     }
-    else
-        open_new_tab_page();
+    if (s_active_tab >= s_tab_count)
+        s_active_tab = s_tab_count - 1;
+    for (int i = 0; i < s_tab_count; ++i) {
+        webkit_engine_select_tab(i);
+        if (s_tabs[i].url[0])
+            webkit_engine_navigate(s_tabs[i].url);
+        else
+            webkit_engine_navigate(search_engine_home());
+    }
+    webkit_engine_select_tab(s_active_tab);
+    s_active_tab_is_new_tab = !s_tabs[s_active_tab].url[0] &&
+        (!s_tabs[s_active_tab].title[0] || strcmp(s_tabs[s_active_tab].title, "New Tab") == 0);
 
     run_splash_and_update();
 

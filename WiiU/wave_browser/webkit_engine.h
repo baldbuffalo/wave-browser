@@ -18,6 +18,12 @@ bool webkit_engine_init(int screen_w, int screen_h);
 // framebuffer as a texture and blit it into the content area.
 void webkit_engine_set_renderer(SDL_Renderer* ren);
 
+// Each browser tab owns an independent WKCWebView and navigation history.
+bool webkit_engine_create_tab(int tab_index);
+void webkit_engine_select_tab(int tab_index);
+void webkit_engine_close_tab(int tab_index);
+bool webkit_engine_get_url(char* out_url, unsigned int out_size);
+
 // Load a URL.
 typedef void (*WebKitEngineTitleCallback)(const char* utf8_title);
 void webkit_engine_set_title_callback(WebKitEngineTitleCallback callback);
