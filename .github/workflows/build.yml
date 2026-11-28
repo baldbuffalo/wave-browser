@@ -6,12 +6,10 @@ on:
       - main
     paths:
       - 'WiiU/**'
-      - 'Makefile'
       - '.github/workflows/build.yml'
   pull_request:
     paths:
       - 'WiiU/**'
-      - 'Makefile'
       - '.github/workflows/build.yml'
   workflow_dispatch:
 
@@ -154,4 +152,3 @@ jobs:
             --title "Wave Browser Latest" \
             --notes "Latest automated Wave Browser release." \
             --latest
-
