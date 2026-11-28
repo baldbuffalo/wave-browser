@@ -129,9 +129,9 @@ public:
     void focusedNodeChanged(WKC::Node*) override
     {
         if (!s_accessibility_enabled || !s_webview) return;
-        auto focused = s_webview->accessibilityFocusedObject();
-        if (focused.isValid())
-            s_accessibility_focus = focused;
+        // Replace the retained handle even when focus becomes empty. Keeping the
+        // previous object here would leave a stale accessibility focus ring.
+        s_accessibility_focus = s_webview->accessibilityFocusedObject();
         s_dirty = true;
     }
     void postAccessibilityNotification(const WKC::AccessibilityObject& object,
@@ -202,17 +202,17 @@ public:
     void elementDidFocus(const WKC::Node*) override
     {
         if (!s_accessibility_enabled || !s_webview) return;
-        auto focused = s_webview->accessibilityFocusedObject();
-        if (focused.isValid())
-            s_accessibility_focus = focused;
+        // Replace the retained handle even when focus becomes empty. Keeping the
+        // previous object here would leave a stale accessibility focus ring.
+        s_accessibility_focus = s_webview->accessibilityFocusedObject();
         s_dirty = true;
     }
     void elementDidBlur(const WKC::Node*) override
     {
         if (!s_accessibility_enabled || !s_webview) return;
-        auto focused = s_webview->accessibilityFocusedObject();
-        if (focused.isValid())
-            s_accessibility_focus = focused;
+        // Replace the retained handle even when focus becomes empty. Keeping the
+        // previous object here would leave a stale accessibility focus ring.
+        s_accessibility_focus = s_webview->accessibilityFocusedObject();
         s_dirty = true;
     }
     WKC::HTMLParserQuirks* createHTMLParserQuirks() override { return {}; }
