@@ -675,8 +675,8 @@ static void draw_browser_ui()
     const char* hint = s_page_accessibility_mode
         ? "ACCESSIBILITY: UP/DOWN browse category  LEFT/RIGHT headings  L/R: category  A: activate  B: exit"
         : (g_settings.improved_multitasking
-            ? "UP/DOWN: rows  LEFT/RIGHT: move  A: select  B: back  X: new tab  Y: close tab  SELECT: tab view"
-            : "UP/DOWN: rows  LEFT/RIGHT: move  A: select  B: back  X: new tab  Y: close tab");
+            ? "UP/DOWN: rows  LEFT/RIGHT: move  A: select  B: back  X: new tab  Y: close tab  SELECT: tab view  R/1/A11Y: page reader"
+            : "UP/DOWN: rows  LEFT/RIGHT: move  A: select  B: back  X: new tab  Y: close tab  R/1/A11Y: page reader");
     sdl_text(s_font_sm, hint, TV_W/2, TV_H-8, COL_GRAY, 1);
 
     if (s_page_accessibility_mode) {
@@ -707,6 +707,7 @@ static void draw_browser_ui()
         char shortcuts[96] = {};
         char table_context[128] = {};
         char selected_text[160] = {};
+        char invalid_status[128] = {};
         ui_rect(s_renderer, 0, TV_H - 206, TV_W, 206, SDL_Color{0x12, 0x18, 0x28, 0xFF});
         if (webkit_engine_accessibility_get_focus_summary(role, sizeof(role), name, sizeof(name))) {
             ui_text(s_renderer, s_font_sm, role[0] ? role : "Page element", 14, TV_H - 166, COL_GREEN, 0);
@@ -722,6 +723,11 @@ static void draw_browser_ui()
             ui_text(s_renderer, s_font_sm, states, 14, TV_H - 78, COL_WHITE_DIM, 0);
         if (webkit_engine_accessibility_get_announcement(announcement, sizeof(announcement)))
             ui_text(s_renderer, s_font_sm, announcement, 14, TV_H - 56, COL_GREEN, 0);
+        if (webkit_engine_accessibility_get_focus_invalid_status(invalid_status, sizeof(invalid_status))) {
+            char invalid_line[160] = {};
+            snprintf(invalid_line, sizeof(invalid_line), "Validation: %.120s", invalid_status);
+            ui_text(s_renderer, s_font_sm, invalid_line, 650, TV_H - 56, COL_WHITE_DIM, 0);
+        }
         if (webkit_engine_accessibility_get_focus_table_context(table_context, sizeof(table_context)))
             ui_text(s_renderer, s_font_sm, table_context, 14, TV_H - 34, COL_WHITE, 0);
         if (webkit_engine_accessibility_get_focus_selected_text(selected_text, sizeof(selected_text))) {
@@ -1892,11 +1898,6 @@ static void handle_input(VPADStatus* vpad)
     if (s_tp_pressed) {
         int tx=s_tp_x, ty=s_tp_y;
 
-        if (touch_hit(tx,ty,ACCESSIBILITY_BTN_X,ACCESSIBILITY_BTN_Y,
-                      ACCESSIBILITY_BTN_SIZE,ACCESSIBILITY_BTN_SIZE)) {
-            set_page_accessibility_mode(!s_page_accessibility_mode);
-            return;
-        }
         if (touch_hit(tx,ty,GEAR_BTN_X,GEAR_BTN_Y,GEAR_BTN_SIZE,GEAR_BTN_SIZE)) {
             s_in_settings=true; settings_open(); return;
         }

@@ -2255,10 +2255,6 @@ bool webkit_engine_accessibility_get_focus_state(char* output, size_t capacity)
         snprintf(position, sizeof(position), "Item %d of %d", object.posInSet(), object.setSize());
         appendAccessibilityState(output, capacity, position);
     }
-    char invalidStatus[96] = {};
-    if (copyAccessibilityString(object.invalidStatus(), invalidStatus, sizeof(invalidStatus)))
-        appendAccessibilityState(output, capacity, invalidStatus);
-
     if (!output[0])
         snprintf(output, capacity, "No additional state");
     return true;
