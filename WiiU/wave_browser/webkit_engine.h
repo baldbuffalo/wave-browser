@@ -91,8 +91,6 @@ void webkit_engine_popup_cancel(void);
 bool webkit_engine_accessibility_get_focus_description(char* output, size_t capacity);
 bool webkit_engine_accessibility_get_focus_value(char* output, size_t capacity);
 bool webkit_engine_accessibility_get_focus_state(char* output, size_t capacity);
-bool webkit_engine_accessibility_get_focus_braille_label(char* output, size_t capacity);
-bool webkit_engine_accessibility_get_focus_braille_role_description(char* output, size_t capacity);
 bool webkit_engine_accessibility_get_focus_language(char* output, size_t capacity);
 bool webkit_engine_accessibility_get_focus_link_url(char* output, size_t capacity);
 bool webkit_engine_accessibility_get_focus_key_shortcuts(char* output, size_t capacity);
